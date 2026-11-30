@@ -4,8 +4,73 @@ import { supabase } from "@/app/lib/supabase";
 import { requireCrmContext, isCrmError } from "@/app/lib/crm-auth";
 import { ctxHasPermission } from "@/app/lib/crm-permissions";
 import { lockerQuotaFor } from "@/app/lib/crm-locker-quota";
+import { looksLikeLockerRental } from "@/app/lib/crm-locker-sync";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * GET /api/crm/lockers/[id] — 이 락커를 쓰는 회원의 **락커 상품(대여권)** 종료일.
+ * 락커관리에서 만료일을 손으로 고치기 전 "락커상품이 ○월 ○일에 종료되는 회원" 경고에 쓴다.
+ *
+ * 어떤 대여권인가: 환불·삭제되지 않은 락커 대여권 중 현재 락커 기간(시작일 이후)에 걸친 것.
+ *   이 자리 라벨('구역 N번')이 메모에 있는 대여권을 우선, 없으면 회원의 다른 락커 대여권.
+ */
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const ctx = await requireCrmContext(request);
+  if (isCrmError(ctx)) return ctx;
+  if (!(await ctxHasPermission(ctx, "lockers.edit"))) {
+    return NextResponse.json({ error: "락커를 변경할 권한이 없습니다" }, { status: 403 });
+  }
+  const { id } = await params;
+  const lockerId = Number(id);
+  if (!lockerId) return NextResponse.json({ error: "잘못된 요청" }, { status: 400 });
+
+  const { data: locker } = await supabase
+    .from("crm_lockers")
+    .select("id, zone_id, number, state, assigned_member_id, start_date, expires_at")
+    .eq("id", lockerId)
+    .eq("center_id", ctx.centerId)
+    .maybeSingle();
+  if (!locker) return NextResponse.json({ error: "락커를 찾을 수 없습니다" }, { status: 404 });
+  if (locker.state !== "assigned" || !locker.assigned_member_id) {
+    return NextResponse.json({ locker_product: null });
+  }
+
+  const { data: zone } = await supabase
+    .from("crm_locker_zones")
+    .select("name")
+    .eq("id", locker.zone_id)
+    .maybeSingle();
+  const label = `${(zone as { name: string } | null)?.name ?? ""} ${locker.number}번`.trim();
+
+  let q = supabase
+    .from("crm_rentals")
+    .select("id, item_name, memo, start_date, expires_at, status")
+    .eq("center_id", ctx.centerId)
+    .eq("member_id", locker.assigned_member_id)
+    .in("status", ["valid", "expired"])
+    .order("expires_at", { ascending: false });
+  if (locker.start_date) q = q.gte("expires_at", locker.start_date);
+  const { data: rentals } = await q;
+  const lockerRentals = ((rentals ?? []) as {
+    id: number;
+    item_name: string | null;
+    memo: string | null;
+    expires_at: string | null;
+  }[]).filter(
+    (r) => looksLikeLockerRental(r.item_name, r.memo) || (r.item_name ?? "").includes("락커")
+  );
+  const pick =
+    lockerRentals.find((r) => (r.memo ?? "").includes(label)) ?? lockerRentals[0] ?? null;
+  return NextResponse.json({
+    locker_product: pick
+      ? { rental_id: pick.id, item_name: pick.item_name, expires_at: pick.expires_at }
+      : null,
+  });
+}
 
 /**
  * PATCH /api/crm/lockers/[id]

@@ -2349,6 +2349,24 @@ function LockerActionModal({
     }
   };
 
+  /** 이 락커 회원의 락커 상품(대여권) 종료일 — 못 읽으면 null(경고 없이 진행) */
+  const fetchLockerProduct = async (
+    id: number
+  ): Promise<{ item_name: string | null; expires_at: string | null } | null> => {
+    try {
+      const token = await getIdToken();
+      const res = await fetch(`/api/crm/lockers/${id}`, {
+        headers: { authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data?.locker_product ?? null;
+    } catch {
+      return null;
+    }
+  };
+
   const handleAssign = async () => {
     // 회원을 고르지 않았으면 배정이 아니라 비밀번호·메모만 저장한다.
     // (빈 락커의 비밀번호만 바꾸려는 경우 — 회원을 고르라는 에러로 막히지 않게)
@@ -2779,7 +2797,7 @@ function LockerActionModal({
 
               {(locker.state === "assigned" || locker.state === "unassigned") && (
                 <button
-                  onClick={() => {
+                  onClick={async () => {
                     const payload: Record<string, unknown> = {
                       password: password || null,
                       memo: memo || null,
@@ -2787,6 +2805,18 @@ function LockerActionModal({
                     if (locker.state === "assigned") {
                       payload.start_date = startDate || null;
                       payload.expires_at = expiresAt || null;
+                      // 만료일을 손으로 바꾸는데 회원에게 락커 상품이 있으면 상품 종료일을 알려 주고 한 번 더 묻는다
+                      if ((expiresAt || "") !== (locker.expires_at ?? "")) {
+                        const product = await fetchLockerProduct(locker.id);
+                        if (
+                          product?.expires_at &&
+                          !window.confirm(
+                            `락커상품이 ${formatMonthDayKo(product.expires_at)}에 종료되는 회원입니다.\n만료일을 수동으로 수정하시겠습니까?`
+                          )
+                        ) {
+                          return;
+                        }
+                      }
                     }
                     callAction("update", payload);
                   }}
@@ -2927,6 +2957,14 @@ const CHANGE_FIELD_KO: Record<string, string> = {
   expires_at: "만료일",
   start_date: "시작일",
 };
+
+/** "2026-12-05" → "12월 5일" (올해가 아니면 "2027년 1월 5일") */
+function formatMonthDayKo(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!y || !m || !d) return ymd;
+  const thisYear = new Date(Date.now() + 9 * 3600 * 1000).getUTCFullYear();
+  return `${y !== thisYear ? `${y}년 ` : ""}${m}월 ${d}일`;
+}
 
 /**
  * 기록 제목. 비밀번호만 바꾼 '정보 수정' 은 무엇을 했는지 바로 보이게
