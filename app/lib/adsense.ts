@@ -9,6 +9,6 @@
 export const ADSENSE_CLIENT = "ca-pub-8524743081350160";
 
 export const HOME_SIDE_AD_SLOTS = {
-  left: "",
-  right: "",
+  left: "1377531274", // 애드센스 광고 단위 '홈 좌측' (디스플레이 160×600 고정)
+  right: "4279026788", // 애드센스 광고 단위 '홈 우측' (디스플레이 160×600 고정)
 };
