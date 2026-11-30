@@ -53,12 +53,23 @@ export async function GET(request: Request) {
       )
     : [];
   const agg = new Map<number, { used: number; revoked: number; expired: number; available: number }>();
+  // 이 발송분 쿠폰의 사용 기한(만료일) 범위 — 보통 한 발송은 같은 날 끝나지만 다를 수도 있다.
+  // null 이 하나라도 있으면 '기한 없음' 쿠폰이 섞인 것.
+  const exp = new Map<number, { min: string | null; max: string | null; unlimited: boolean }>();
   for (const i of issues) {
     const a = agg.get(i.send_id) ?? { used: 0, revoked: 0, expired: 0, available: 0 };
     const st = effectiveStatus(i);
     if (st === "issued") a.available += 1;
     else a[st] += 1;
     agg.set(i.send_id, a);
+
+    const e = exp.get(i.send_id) ?? { min: null, max: null, unlimited: false };
+    if (!i.expires_at) e.unlimited = true;
+    else {
+      if (!e.min || i.expires_at < e.min) e.min = i.expires_at;
+      if (!e.max || i.expires_at > e.max) e.max = i.expires_at;
+    }
+    exp.set(i.send_id, e);
   }
   const coupons = await loadCoupons(ctx.centerId, Array.from(new Set(sends.map((s) => Number(s.coupon_id)))));
 
@@ -70,6 +81,7 @@ export async function GET(request: Request) {
         coupon_name: c?.name ?? "(삭제된 쿠폰)",
         benefit: c ? benefitText(c) : "",
         usage: agg.get(s.id) ?? { used: 0, revoked: 0, expired: 0, available: 0 },
+        expires: exp.get(s.id) ?? { min: null, max: null, unlimited: false },
       };
     }),
   });
