@@ -55,7 +55,7 @@ export const metadata: Metadata = {
   other: {
     "color-scheme": "light",
     "msvalidate.01": "0BB0F3FA8383FA4BC8A43B4559FFA2AF",
-    // Google AdSense — 사이트 소유 확인용 (심사 승인 후 adsbygoogle.js 스크립트 재삽입)
+    // Google AdSense — 사이트 소유 확인용. 광고 스크립트는 홈 화면(HomeSideAds)에서만 불러온다(전역 삽입 금지)
     "google-adsense-account": "ca-pub-8524743081350160",
   },
   // Google Search Console 도메인 소유권 확인
@@ -74,7 +74,7 @@ export default function RootLayout({
       <head>
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
         <link rel="manifest" href="/manifest.json" />
-        {/* AdSense 스크립트는 심사 승인 후 재삽입. 지금은 소유권 확인 meta 만 유지. */}
+        {/* AdSense 스크립트는 여기 넣지 않는다 — CRM·결제 화면까지 광고가 붙는다. 홈 화면 HomeSideAds 참고 */}
       </head>
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}

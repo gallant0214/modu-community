@@ -5,6 +5,7 @@ import { AppStoreButton } from "@/app/components/app-store-button";
 import { GooglePlayButton } from "@/app/components/google-play-button";
 import { communityVisible, jobsVisible, tradeVisible } from "@/app/lib/community-visibility";
 import { pageMeta } from "@/app/lib/seo";
+import { HomeSideAds } from "@/app/components/home-side-ads";
 
 export const metadata = pageMeta({
   title: "모두의 지도사 — 체육지도사 종목 후기·실기구술·스포츠 구인·거래",
@@ -18,6 +19,9 @@ export default async function Home() {
 
   return (
     <div className="lp" style={{ margin: "calc(-1 * (env(safe-area-inset-top, 0px) + 56px)) 0 calc(-1 * (env(safe-area-inset-bottom, 0px) + 20px)) 0" }}>
+
+      {/* 구글 애드센스 — 넓은 PC 화면에서만 좌우 세로 광고 */}
+      <HomeSideAds />
 
       <main>
 
