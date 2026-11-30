@@ -128,9 +128,14 @@ export async function PATCH(
     history.start_date = keptStart;
     history.expires_at = body.expires_at;
     history.note = body.note ?? null;
-    // 배정 시 등록한 비밀번호 기록 ("무엇으로 등록했는지")
-    if (body.password) {
-      history.changes = { password: { from: null, to: body.password } };
+    // 배정 시 비밀번호 기록 — 자리에 원래 걸려 있던 값과 비교해 '설정/변경/유지' 가 보이게.
+    //   (예전엔 항상 '없음 → 새 값' 으로 남겨 원래 비밀번호가 기록에서 사라졌다)
+    {
+      const prevPw = locker.password ?? null;
+      const nextPw = body.password !== undefined ? body.password || null : prevPw;
+      if (prevPw !== nextPw || nextPw) {
+        history.changes = { password: { from: prevPw, to: nextPw } };
+      }
     }
   } else if (action === "return") {
     if (locker.state !== "assigned") {
@@ -239,7 +244,7 @@ export async function PATCH(
 
     const { data: target } = await supabase
       .from("crm_lockers")
-      .select("id, state, password")
+      .select("id, state, password, zone_id, number")
       .eq("id", toId)
       .eq("center_id", ctx.centerId)
       .maybeSingle();
@@ -298,12 +303,44 @@ export async function PATCH(
         .maybeSingle();
       memberName = m?.name ?? null;
     }
+    // 기록에 '구역 N번' 으로 남기려고 두 자리의 구역 이름을 읽는다
+    const { data: zoneRows } = await supabase
+      .from("crm_locker_zones")
+      .select("id, name")
+      .in("id", Array.from(new Set([locker.zone_id, target.zone_id])));
+    const zoneName = new Map(((zoneRows ?? []) as { id: number; name: string }[]).map((z) => [z.id, z.name]));
+    const srcLabel = `${zoneName.get(locker.zone_id) ?? ""} ${locker.number}번`.trim();
+    const dstLabel = `${zoneName.get(target.zone_id) ?? ""} ${target.number}번`.trim();
+
     history.action = "move";
     history.member_id = fullSource.assigned_member_id;
     history.member_name = memberName;
     history.start_date = fullSource.start_date;
     history.expires_at = fullSource.expires_at;
-    history.note = body.note ?? `→ 락커 #${toId}`;
+    history.note = body.note ?? `→ ${dstLabel}(으)로 이동`;
+    // 비밀번호 교환으로 원본 자리 비밀번호가 바뀌었으면 기록
+    if ((fullSource.password ?? null) !== (sourceNewPassword ?? null)) {
+      history.changes = { password: { from: fullSource.password ?? null, to: sourceNewPassword ?? null } };
+    }
+    // 대상 락커에도 '이동해 옴' 기록 — 그 자리 기록에서 누가 언제 들어왔는지·비밀번호가 어떻게 됐는지 보이게
+    const targetPrevPw = (target as { password: string | null }).password ?? null;
+    await supabase.from("crm_locker_history").insert({
+      center_id: ctx.centerId,
+      locker_id: toId,
+      zone_id: target.zone_id,
+      number: target.number,
+      actor_uid: ctx.uid,
+      action: "move",
+      member_id: fullSource.assigned_member_id,
+      member_name: memberName,
+      start_date: fullSource.start_date,
+      expires_at: fullSource.expires_at,
+      note: `← ${srcLabel}에서 이동해 옴`,
+      changes:
+        targetPrevPw !== (targetNewPassword ?? null) || targetNewPassword
+          ? { password: { from: targetPrevPw, to: targetNewPassword ?? null } }
+          : null,
+    } as never);
   } else if (action === "broken") {
     updates.state = "broken";
     history.action = "broken";

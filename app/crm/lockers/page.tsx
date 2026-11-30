@@ -2450,7 +2450,7 @@ function LockerActionModal({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[12.5px] font-semibold text-[#3A342A] dark:text-zinc-200">
-                        {ACTION_KO[h.action] ?? h.action}
+                        {historyActionLabel(h.action, h.changes)}
                         {h.member_name && (
                           h.member_id ? (
                             /* 이름 클릭 → 회원 상세 페이지 */
@@ -2928,6 +2928,25 @@ const CHANGE_FIELD_KO: Record<string, string> = {
   start_date: "시작일",
 };
 
+/**
+ * 기록 제목. 비밀번호만 바꾼 '정보 수정' 은 무엇을 했는지 바로 보이게
+ * 비밀번호 설정(없음→값) / 변경(값→값) / 삭제(값→없음) 으로 부른다.
+ */
+function historyActionLabel(
+  action: string,
+  changes?: Record<string, { from: unknown; to: unknown }> | null
+): string {
+  const keys = Object.keys(changes ?? {});
+  if (action === "update" && keys.length === 1 && keys[0] === "password") {
+    const { from, to } = changes!.password;
+    const empty = (v: unknown) => v === null || v === undefined || v === "";
+    if (empty(from)) return "비밀번호 설정";
+    if (empty(to)) return "비밀번호 삭제";
+    return "비밀번호 변경";
+  }
+  return ACTION_KO[action] ?? action;
+}
+
 function formatChangeValue(key: string, v: unknown): string {
   if (v === null || v === undefined || v === "") return "없음";
   if (key === "memo" && typeof v === "string" && v.length > 20) {
@@ -2951,11 +2970,20 @@ function HistoryChanges({
           <span className="shrink-0 px-1.5 py-0.5 rounded bg-[#6B7B3A]/10 text-[#6B7B3A] dark:text-[#A8B87A] font-medium">
             {CHANGE_FIELD_KO[key] ?? key}
           </span>
-          <span className="text-[#8C8270]">{formatChangeValue(key, val.from)}</span>
-          <span className="text-[#B47B2A] dark:text-amber-300">→</span>
-          <span className="text-[#2A251D] dark:text-zinc-100 font-medium">
-            {formatChangeValue(key, val.to)}
-          </span>
+          {val.from === val.to ? (
+            /* 배정·이동 때 자리의 비밀번호를 그대로 쓴 경우 — 어떤 번호였는지 남긴다 */
+            <span className="text-[#2A251D] dark:text-zinc-100 font-medium">
+              {formatChangeValue(key, val.to)} <span className="text-[#8C8270] font-normal">(유지)</span>
+            </span>
+          ) : (
+            <>
+              <span className="text-[#8C8270]">{formatChangeValue(key, val.from)}</span>
+              <span className="text-[#B47B2A] dark:text-amber-300">→</span>
+              <span className="text-[#2A251D] dark:text-zinc-100 font-medium">
+                {formatChangeValue(key, val.to)}
+              </span>
+            </>
+          )}
         </li>
       ))}
     </ul>
