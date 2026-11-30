@@ -12,8 +12,9 @@ export const dynamic = "force-dynamic";
  * GET /api/crm/lockers/[id] — 이 락커를 쓰는 회원의 **락커 상품(대여권)** 종료일.
  * 락커관리에서 만료일을 손으로 고치기 전 "락커상품이 ○월 ○일에 종료되는 회원" 경고에 쓴다.
  *
- * 어떤 대여권인가: 환불·삭제되지 않은 락커 대여권 중 현재 락커 기간(시작일 이후)에 걸친 것.
+ * 어떤 대여권인가: 환불·삭제되지 않은 락커 대여권 중 **아직 끝나지 않은(종료일 ≥ 오늘)** 것.
  *   이 자리 라벨('구역 N번')이 메모에 있는 대여권을 우선, 없으면 회원의 다른 락커 대여권.
+ *   (락커 시작일 기준으로 거르면 몇 년째 쓰는 자리에서 2024년에 끝난 옛 상품이 잡혔다)
  */
 export async function GET(
   request: Request,
@@ -30,7 +31,7 @@ export async function GET(
 
   const { data: locker } = await supabase
     .from("crm_lockers")
-    .select("id, zone_id, number, state, assigned_member_id, start_date, expires_at")
+    .select("id, zone_id, number, state, assigned_member_id")
     .eq("id", lockerId)
     .eq("center_id", ctx.centerId)
     .maybeSingle();
@@ -46,15 +47,15 @@ export async function GET(
     .maybeSingle();
   const label = `${(zone as { name: string } | null)?.name ?? ""} ${locker.number}번`.trim();
 
-  let q = supabase
+  const todayKst = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  const { data: rentals } = await supabase
     .from("crm_rentals")
     .select("id, item_name, memo, start_date, expires_at, status")
     .eq("center_id", ctx.centerId)
     .eq("member_id", locker.assigned_member_id)
     .in("status", ["valid", "expired"])
+    .gte("expires_at", todayKst)
     .order("expires_at", { ascending: false });
-  if (locker.start_date) q = q.gte("expires_at", locker.start_date);
-  const { data: rentals } = await q;
   const lockerRentals = ((rentals ?? []) as {
     id: number;
     item_name: string | null;
