@@ -16,10 +16,13 @@ export const dynamic = "force-dynamic";
 const BLE_DAILY_FAIL_MAX = 5;
 
 /**
- * 출석한 회원이 다시 입구 근처에 와도 이 시간 안에는 새로 출석하지 않는다(2026-11-23 사장님 결정, 4시간).
+ * 출석한 회원이 다시 입구 근처에 와도 이 시간 안에는 새로 출석하지 않는다.
  * QR·번호 등 다른 방법으로 한 출석도 포함. 이때는 출석 기록·확인창·음성 모두 만들지 않는다.
+ * 2026-11-23 사장님 결정 4시간 → 2026-11-30 5시간: 입구 태블릿 근처에 오래 머무는 회원이
+ * 4시간이 끝나는 순간 한 번 더 출석되는 일이 있었다(14:42 출석 → 18:42:59 재출석).
+ * 🚨 회원앱의 대기 시간(네이티브 COOLDOWN)과 안내 문구(ble.foot·ble.cooldownMsg)도 같은 값으로 맞출 것.
  */
-const BLE_REENTRY_BLOCK_MS = 4 * 60 * 60 * 1000;
+const BLE_REENTRY_BLOCK_MS = 5 * 60 * 60 * 1000;
 
 /**
  * POST /api/crm/member-app/ble-check-in  { major, minor }
@@ -29,7 +32,7 @@ const BLE_REENTRY_BLOCK_MS = 4 * 60 * 60 * 1000;
  * - 기기 토큰 → 회원·센터 확인 (major 가 그 회원의 센터여야 함)
  * - minor(5분 회전 코드) 검증: 지금 창 ±1
  * - 실패는 기기당 하루 5회까지 — 신호를 엿듣거나 찍어 맞히는 집 출석 방지
- * - 4시간 안에 이미 출석했으면(어떤 방법이든) 새로 출석하지 않고 duplicate
+ * - 5시간 안에 이미 출석했으면(어떤 방법이든) 새로 출석하지 않고 duplicate
  * - 통과하면 QR 출석과 같은 처리(runCheckIn), source='ble'
  *
  * 응답 result: checked_in | duplicate — 네이티브가 결과 알림 문구를 고르는 데 쓴다.
@@ -83,7 +86,7 @@ export async function POST(request: Request) {
       .eq("id", device.member_id)
       .eq("center_id", device.center_id)
       .maybeSingle(),
-    // 4시간 안에 이미 출석한 회원 → 근처를 다시 지나가도 출석·확인창 없음
+    // 5시간 안에 이미 출석한 회원 → 근처를 다시 지나가도 출석·확인창 없음
     supabase
       .from("crm_attendances")
       .select("id")
