@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase";
 import { requireMemberForCenter, isMemberError } from "@/app/lib/member-auth";
 import { PRODUCT_SELECT, type SellableProduct } from "@/app/lib/member-purchase";
-import { isOnlineSellable, memberPgProvider } from "@/app/lib/member-checkout";
+import { isOnlineSellable, memberPgProvider, eligibilityError } from "@/app/lib/member-checkout";
+import { shopRegistrationType } from "@/app/lib/crm-registration-type";
 import { portoneImpCode, portoneChannelKey, portoneIsLive } from "@/app/lib/portone-payments";
 import { tossIsLive } from "@/app/lib/toss-payments";
 
@@ -43,8 +44,15 @@ export async function GET(request: Request) {
     class: "수강권 증정",
   };
 
+  /* 내 신규/재등록 구분으로 '살 수 있는 상품'만 내려준다 (웹 판매 페이지와 같은 기준).
+     🚨 2026-11-30 사고: 앱이 상품 이름에 '재등록'이 들어간 것만 골라 보여줘서,
+        처음 가입한 신규 회원(김성민)에게 재등록 가격 상품이 뜨고 결제 단계에서 막혔다.
+        구분은 주문 생성 때와 같은 shopRegistrationType(유료 결제 1건↑=재등록)을 쓴다. */
+  const regType = await shopRegistrationType(ctx.centerId, ctx.memberId);
+
   const products = ((data ?? []) as unknown as SellableProduct[])
     .filter(isOnlineSellable)
+    .filter((p) => eligibilityError(p, regType) === null)
     .map((p) => ({
       id: p.id,
       type: p.type,
@@ -58,6 +66,8 @@ export async function GET(request: Request) {
       totalSessions: p.total_sessions,
       sessionMinutes: p.session_minutes,
       mileageEarn: p.mileage_earn,
+      // any(누구나) | new(신규 전용) | rejoin(재등록 전용)
+      eligibility: p.online_eligibility || "any",
       // 함께 증정되는 구성품(0원) 안내 라벨
       freebies: Array.isArray(p.components)
         ? p.components
@@ -68,6 +78,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     products,
+    registrationType: regType,
     /* 결제는 앱이 아니라 웹 결제 페이지가 띄운다(앱은 payUrl 을 브라우저로 열 뿐).
        이 블록은 참고용이지만, 쓰는 PG 와 어긋나 있으면 나중에 읽는 쪽이 속는다. */
     payment: {

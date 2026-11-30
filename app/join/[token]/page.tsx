@@ -104,7 +104,7 @@ export default function JoinLandingPage() {
               onClick={goInstall}
               className="mt-2 w-full px-4 py-3 rounded-xl border border-[#6B7B3A] text-[#6B7B3A] text-[15px] font-bold hover:bg-[#6B7B3A]/5 transition-colors"
             >
-              앱 설치하고 가입하기
+              앱 설치하기
             </button>
             <a
               href={storeUrl}
