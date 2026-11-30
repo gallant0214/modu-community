@@ -683,7 +683,7 @@ export default function CrmDashboardPage() {
                 subtitle="출석 흐름과 장기 미출석 유효회원"
               />
               <section className="grid gap-3">
-                {/* 주간 입장 출석 고객 수 — 저번 주 vs 이번 주 (요일별). 직급권한 '대시보드 센터 고객현황…' */}
+                {/* 주간 입장 출석 고객 수 — 최근 한 달(직전 4주) 요일별 평균 vs 이번 주. 직급권한 '대시보드 센터 고객현황…' */}
                 {canCustomers && (
                   <div className="px-5 py-4 rounded-xl border border-[#E4D9C6] dark:border-zinc-800 bg-white/80 dark:bg-zinc-900 shadow-sm">
                     <h3 className="text-[14px] font-semibold text-[#2A251D] dark:text-zinc-100 mb-3">

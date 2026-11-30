@@ -36,6 +36,7 @@ function niceMax(v: number): number {
 export function WeeklyAttendanceChart() {
   const { getIdToken } = useAuth();
   const [thisWeek, setThisWeek] = useState<Week | null>(null);
+  // 비교선 = 최근 한 달(이번 주 직전 4주) 요일별 평균 — 예전 '저번 주' 자리(2026-11-30)
   const [lastWeek, setLastWeek] = useState<Week | null>(null);
   const [loading, setLoading] = useState(true);
   const [hover, setHover] = useState<number | null>(null);
@@ -51,7 +52,7 @@ export function WeeklyAttendanceChart() {
       if (!res.ok) return;
       const d = await res.json();
       setThisWeek(d.thisWeek ?? null);
-      setLastWeek(d.lastWeek ?? null);
+      setLastWeek(d.monthAvg ?? null);
     } finally {
       setLoading(false);
     }
@@ -97,9 +98,9 @@ export function WeeklyAttendanceChart() {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 text-[12.5px]">
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-full" style={{ background: LAST_COLOR }} />
-          <span className="text-[#6B5D47] dark:text-zinc-300">저번 주</span>
-          <b className="text-[#2A251D] dark:text-zinc-100">{lastWeek.total}명</b>
-          <span className="text-[#A89B80] text-[11.5px]">{lastWeek.start} ~ {lastWeek.end}</span>
+          <span className="text-[#6B5D47] dark:text-zinc-300">최근 한 달 평균</span>
+          <b className="text-[#2A251D] dark:text-zinc-100">주 {Math.round(lastWeek.total)}명</b>
+          <span className="text-[#A89B80] text-[11.5px]">{lastWeek.start} ~ {lastWeek.end} · 4주 요일별 평균</span>
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-full" style={{ background: THIS_COLOR }} />
@@ -188,7 +189,7 @@ export function WeeklyAttendanceChart() {
             <div className="font-bold text-[#2A251D] dark:text-zinc-100 mb-1">{DAY_LABELS[hover]}</div>
             <div className="flex items-center gap-1.5 text-[#6B5D47] dark:text-zinc-300">
               <span className="w-2 h-2 rounded-full" style={{ background: LAST_COLOR }} />
-              저번 주 <span className="text-[#A89B80]">{lastWeek.days[hover].date}</span>
+              최근 한 달 평균
               <b className="ml-1 text-[#2A251D] dark:text-zinc-100">{lastWeek.days[hover].count}명</b>
             </div>
             <div className="flex items-center gap-1.5 text-[#6B5D47] dark:text-zinc-300 mt-0.5">
