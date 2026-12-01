@@ -11,7 +11,6 @@ import { CustomerStatusView } from "./_components/customer-status-view";
 import { MemberConversionCard } from "./_components/member-conversion-card";
 import { WeeklyAttendanceChart } from "./_components/weekly-attendance-chart";
 import { JoinLinkModal } from "./_components/join-link-modal";
-import { PayLinkButton } from "./_components/pay-link-button";
 import { MonthlyStackedBars } from "./_components/monthly-stacked-bars";
 
 interface TrendPoint {
@@ -369,9 +368,8 @@ export default function CrmDashboardPage() {
                 />
               </div>
             )}
-            {/* 결제링크 · 센터 연결 QR 생성 */}
+            {/* 센터 연결 QR 생성 (결제링크 버튼은 2026-12-01 요청으로 대시보드에서 뺌 — 컴포넌트는 pay-link-button.tsx 에 남김) */}
             <div className="flex flex-wrap gap-1.5">
-              <PayLinkButton />
               <button
                 type="button"
                 onClick={() => setJoinModal("qr")}
