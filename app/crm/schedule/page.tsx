@@ -3571,6 +3571,12 @@ function NewReservationModal({
 }) {
   const { getIdToken } = useAuth();
   const [duration, setDuration] = useState(50);
+  /* 시작 시각 — 슬롯에서 고른 시각이 기본값, 창에서 시·분을 바꿀 수 있다(2026-12-01).
+     날짜는 슬롯 날짜 그대로. 아래에서 예약·일정·반복 기본값 모두 이 값을 쓴다. */
+  const slotYmdKst = new Date(new Date(slot.startsAt).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  const [startH, setStartH] = useState(() => kstParts(slot.startsAt).h);
+  const [startM, setStartM] = useState(() => kstParts(slot.startsAt).m);
+  const effStartsAt = kstDateToUTCISO(slotYmdKst, startH, startM);
   const [eventType, setEventType] = useState<"lesson" | "class" | "center" | "personal">("lesson");
   const [eventTitle, setEventTitle] = useState("");
   const [eventDescription, setEventDescription] = useState("");
@@ -3656,7 +3662,7 @@ function NewReservationModal({
 
   /** 슬롯에서 고른 시작 시각 "HH:MM" (요일 시간의 기본값) */
   const slotHm = (() => {
-    const { h, m } = kstParts(slot.startsAt);
+    const { h, m } = kstParts(effStartsAt);
     return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
   })();
 
@@ -3675,8 +3681,8 @@ function NewReservationModal({
 
   // 반복 일정 전개: 날짜 + 그 요일에 지정한 시각
   const buildOccurrences = (): { ymd: string; h: number; m: number }[] => {
-    const baseYmd = new Date(new Date(slot.startsAt).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10);
-    const base = kstParts(slot.startsAt);
+    const baseYmd = new Date(new Date(effStartsAt).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+    const base = kstParts(effStartsAt);
     if (!recurring) return [{ ymd: baseYmd, h: base.h, m: base.m }];
     const HARD_MAX = 60;
     const baseDow = new Date(`${baseYmd}T00:00:00Z`).getUTCDay();
@@ -3858,7 +3864,7 @@ function NewReservationModal({
     };
   }, [onClose]);
 
-  const startsAt = slot.startsAt;
+  const startsAt = effStartsAt;
   // 예약 날짜(KST). 이 날짜에 유효기간이 지난 수강권/회원은 선택 목록에서 제외.
   const slotDateKst = new Date(new Date(startsAt).getTime() + 9 * 3600 * 1000)
     .toISOString()
@@ -4209,12 +4215,42 @@ function NewReservationModal({
                 ))}
               </select>
             </div>
-            <div>
-              시간:{" "}
-              <strong className="text-[#2A251D] dark:text-zinc-100">
-                {fmtKstMd(startsAt)} {fmtKstHm(startsAt)} ~ {fmtKstHm(endsAt)}
-              </strong>{" "}
-              ({duration}분)
+            {/* 시간 — 날짜는 고른 칸 그대로, 시작 시·분은 여기서 바꿀 수 있다. 끝 시각 = 시작 + 수업 시간(분) */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              <span>시간:</span>
+              <strong className="text-[#2A251D] dark:text-zinc-100">{fmtKstMd(startsAt)}</strong>
+              <span className="inline-flex items-center gap-1">
+                <select
+                  value={startH}
+                  onChange={(e) => setStartH(Number(e.target.value))}
+                  aria-label="시작 시"
+                  className="px-2 py-1 rounded-lg border border-[#E8E0D0] dark:border-zinc-700 bg-white dark:bg-zinc-950 text-[14px] font-semibold text-[#2A251D] dark:text-zinc-100 tabular-nums focus:outline-none focus:border-[#6B7B3A]"
+                >
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <option key={h} value={h}>
+                      {String(h).padStart(2, "0")}시
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={startM}
+                  onChange={(e) => setStartM(Number(e.target.value))}
+                  aria-label="시작 분"
+                  className="px-2 py-1 rounded-lg border border-[#E8E0D0] dark:border-zinc-700 bg-white dark:bg-zinc-950 text-[14px] font-semibold text-[#2A251D] dark:text-zinc-100 tabular-nums focus:outline-none focus:border-[#6B7B3A]"
+                >
+                  {/* 5분 단위 + 슬롯 시각이 5분 단위가 아니면 그 값도 남겨 둔다 */}
+                  {Array.from(new Set([...Array.from({ length: 12 }, (_, i) => i * 5), startM]))
+                    .sort((a, b) => a - b)
+                    .map((m) => (
+                      <option key={m} value={m}>
+                        {String(m).padStart(2, "0")}분
+                      </option>
+                    ))}
+                </select>
+              </span>
+              <span>
+                ~ <strong className="text-[#2A251D] dark:text-zinc-100">{fmtKstHm(endsAt)}</strong> ({duration}분)
+              </span>
             </div>
           </div>
 
