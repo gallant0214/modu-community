@@ -330,7 +330,11 @@ export async function GET(request: Request) {
   // ── 운영 지표 ──
   // 유효회원 = 내 범위 유효 수강권 보유 distinct 회원
   const activeMemberIds = new Set<number>();
-  (scopedPasses ?? []).forEach((p) => p.member_id && activeMemberIds.add(p.member_id));
+  // 횟수제 수강권을 다 쓴 경우(잔여 0)는 유효회원에서 뺀다 — 회원 목록·센터 대시보드와 같은 기준(2026-12-02)
+  (scopedPasses ?? []).forEach((p) => {
+    const usedUp = (p.total_sessions ?? 0) > 0 && (p.remaining_sessions ?? 0) <= 0;
+    if (p.member_id && !usedUp) activeMemberIds.add(p.member_id);
+  });
   const activeMembers = activeMemberIds.size;
 
   // 2주(15일) 넘게 미진행 = 유효회원 중 마지막 출석이 15일 이전이거나 기록 없음

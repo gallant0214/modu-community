@@ -148,13 +148,14 @@ export async function GET(request: Request) {
       member_id: number;
       lesson_kind: string | null;
       remaining_sessions: number | null;
+      total_sessions: number | null;
       expires_at: string;
       outstanding_won: number | null;
       payment_status: string | null;
     }>((f, t) =>
       supabase
         .from("crm_passes")
-        .select("member_id, lesson_kind, remaining_sessions, expires_at, outstanding_won, payment_status")
+        .select("member_id, lesson_kind, remaining_sessions, total_sessions, expires_at, outstanding_won, payment_status")
         .eq("center_id", ctx.centerId)
         .eq("status", "valid")
         .gte("expires_at", today)
@@ -175,18 +176,23 @@ export async function GET(request: Request) {
         .range(f, t)
     ),
   ]);
+  // 🚨 횟수제 수강권을 다 쓴 경우(잔여 0)는 '유효'로 세지 않는다 — 회원 목록(crm-member-list-detail)과 같은 기준.
+  //    무기한(9999-12-31) 수강권은 회차를 다 써도 status=valid 로 남아, 대시보드만 유효회원이 많게 나왔다(2026-12-02).
+  const usablePasses = validPasses.filter(
+    (p) => !((p.total_sessions ?? 0) > 0 && (p.remaining_sessions ?? 0) <= 0)
+  );
   const activeMemberIds = new Set<number>([
-    ...validPasses.map((p) => p.member_id),
+    ...usablePasses.map((p) => p.member_id),
     ...validMemberships.map((m) => m.member_id),
   ]);
-  const activePassMemberIds = new Set<number>(validPasses.map((p) => p.member_id));
+  const activePassMemberIds = new Set<number>(usablePasses.map((p) => p.member_id));
   const activeExpiryByMember = new Map<number, string>();
   const feedExpiry = (memberId: number, expiresAt: string | null) => {
     if (!expiresAt) return;
     const prev = activeExpiryByMember.get(memberId);
     if (!prev || expiresAt > prev) activeExpiryByMember.set(memberId, expiresAt);
   };
-  for (const p of validPasses) feedExpiry(p.member_id, p.expires_at);
+  for (const p of usablePasses) feedExpiry(p.member_id, p.expires_at);
   for (const m of validMemberships) feedExpiry(m.member_id, m.expires_at);
 
   const outstandingByMember = new Map<number, number>();
