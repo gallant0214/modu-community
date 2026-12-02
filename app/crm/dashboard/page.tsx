@@ -516,7 +516,12 @@ export default function CrmDashboardPage() {
           {summary && view === "overview" && (
             <>
               <section className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
-                <GenderStatCard label="유효 회원" data={summary.members.active} accent />
+                <GenderStatCard
+                  label="유효 회원"
+                  data={summary.members.active}
+                  accent
+                  hint="회원권이나 PT 수강권 중 하나라도 이용 중인 회원 수예요. 둘 다 있는 회원은 1명으로 세고, PT 횟수를 다 쓴 수강권은 빼요. 그래서 PT만 다니는 회원만큼 아래 '회원권 유효회원'보다 많을 수 있어요."
+                />
                 <GenderStatCard
                   label="홀딩 회원"
                   data={summary.members.holding ?? { count: 0, male: 0, female: 0 }}
@@ -1080,12 +1085,15 @@ function GenderStatCard({
   accent,
   tone,
   ratioNote,
+  hint,
 }: {
   label: string;
   data: GenderCount;
   accent?: boolean;
   tone?: "warn" | "hold";
   ratioNote?: string;
+  /** 카드 우측 상단 (?) 에 마우스를 올리면(모바일은 탭) 뜨는 설명 */
+  hint?: string;
 }) {
   const mainCls =
     tone === "warn"
@@ -1096,8 +1104,25 @@ function GenderStatCard({
       ? "text-[#6B7B3A] dark:text-[#A8B87A]"
       : "text-[#2A251D] dark:text-zinc-100";
   return (
-    <div className="px-4 py-3.5 rounded-xl border border-[#E4D9C6] dark:border-zinc-800 bg-white/80 dark:bg-zinc-900 shadow-sm">
-      <div className="text-[12px] text-[#8C8270] dark:text-zinc-500">{label}</div>
+    <div className="relative px-4 py-3.5 rounded-xl border border-[#E4D9C6] dark:border-zinc-800 bg-white/80 dark:bg-zinc-900 shadow-sm">
+      {hint && (
+        <div className="group absolute right-2.5 top-2.5 z-10">
+          <button
+            type="button"
+            aria-label={`${label} 설명`}
+            className="flex h-[18px] w-[18px] items-center justify-center rounded-full border border-[#D9CDB6] dark:border-zinc-600 text-[11px] font-bold leading-none text-[#A89B80] dark:text-zinc-400 transition-colors hover:border-[#6B7B3A] hover:text-[#6B7B3A] focus:outline-none focus-visible:border-[#6B7B3A] focus-visible:text-[#6B7B3A] dark:hover:border-[#A8B87A] dark:hover:text-[#A8B87A]"
+          >
+            ?
+          </button>
+          <div
+            role="tooltip"
+            className="pointer-events-none invisible absolute right-0 top-full mt-1.5 w-[min(15rem,calc(50vw-1.5rem))] rounded-lg bg-[#2A251D] dark:bg-zinc-100 px-3 py-2 text-[11.5px] leading-relaxed text-white dark:text-zinc-900 opacity-0 shadow-lg transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+          >
+            {hint}
+          </div>
+        </div>
+      )}
+      <div className="text-[12px] text-[#8C8270] dark:text-zinc-500 pr-6">{label}</div>
       <div className={`mt-1 text-[22px] font-bold ${mainCls}`}>
         {data.count.toLocaleString()}
         <span className="text-[12px] font-medium ml-1 text-[#8C8270]">명</span>
