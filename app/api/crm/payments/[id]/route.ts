@@ -45,7 +45,9 @@ export async function PATCH(
     /** 쓴 마일리지를 돌려주고 적립분을 회수할지 */
     restore_mileage?: boolean;
     /* ── 발급창과 같은 금액 항목 수정 (결제내역 '수정' 창) ── */
-    /** 상품 금액 */
+    /** 정가(할인·마일리지 빼기 전 상품 금액). 🚨 DB price_won(이미 할인 후)과 다르다 */
+    product_list_price_won?: number;
+    /** (구버전 화면) 상품 금액 — 금액 변경에는 더 이상 쓰지 않는다. 새로고침 안내용 */
     product_price_won?: number;
     /** 할인 금액 */
     product_discount_won?: number;
@@ -98,6 +100,7 @@ export async function PATCH(
      상품(회원권·수강권·대여권)의 금액·할인·마일리지를 함께 고치고,
      바뀐 마일리지 차액만큼 회원 잔액과 원장을 정산한 뒤, 결제액을 다시 계산한다. */
   const editsProduct =
+    body.product_list_price_won !== undefined ||
     body.product_price_won !== undefined ||
     body.product_discount_won !== undefined ||
     body.product_mileage_used !== undefined ||
@@ -145,17 +148,35 @@ export async function PATCH(
       const n = Math.trunc(Number(v));
       return Number.isFinite(n) && n >= 0 ? n : fallback;
     };
-    const nextPrice = nz(body.product_price_won, Number(prod.price_won) || 0);
-    const nextDiscount = nz(body.product_discount_won, Number(prod.discount_won) || 0);
+    /* 🚨 금액 규칙 (2026-12-02 이중 할인 사고 후 정리)
+       - DB price_won = 할인까지 빠진 금액. discount_won 은 기록용 → price_won 에서 다시 빼면 안 된다.
+       - 마일리지는 경로마다 price_won 에 빠져 있기도(회원앱 구매) 아니기도(카운터 발급) 하다
+         → 그 행의 기존 방식을 그대로 유지한다.
+       - 정가는 '이 결제액 + 할인 + 마일리지' 로 계산한다(화면도 같은 식). */
+    const oldPrice = Math.max(0, Number(prod.price_won) || 0);
+    const oldDiscount = Math.max(0, Number(prod.discount_won) || 0);
     const oldMileage = Math.max(0, Math.floor(Number(prod.mileage_used) || 0));
+    const oldPaid = Math.max(0, before.amount_won ?? 0);
+    const oldList = oldPaid + oldDiscount + oldMileage;
+    if (body.product_list_price_won === undefined && body.product_price_won !== undefined && body.product_price_won !== oldPrice) {
+      return NextResponse.json(
+        { error: "화면이 이전 버전이에요. 새로고침한 뒤 다시 수정해 주세요." },
+        { status: 400 }
+      );
+    }
+    const nextList = nz(body.product_list_price_won, oldList);
+    const nextDiscount = nz(body.product_discount_won, oldDiscount);
     const nextMileage = nz(body.product_mileage_used, oldMileage);
-    const nextPaid = Math.max(0, nextPrice - nextDiscount - nextMileage);
+    const nextPaid = Math.max(0, nextList - nextDiscount - nextMileage);
+    // price_won 은 행의 기존 마일리지 방식을 따른다: 마일리지가 이미 빠져 있던 행이면 실결제액, 아니면 실결제액+마일리지
+    const mileageNetted = oldMileage === 0 || oldPrice !== oldPaid + oldMileage;
+    const nextPrice = mileageNetted ? nextPaid : nextPaid + nextMileage;
     // 금액 항목이 실제로 바뀌었을 때만 결제액을 다시 계산한다.
     //   🚨 예전엔 판매 직원·메모만 고쳐도 결제액을 '가격−할인−마일리지'로 덮어써서,
     //      한 상품을 여러 번 나눠 낸 결제(700,000+70,000)의 한 줄이 상품 전액으로 바뀌었다.
     const amountsChanged =
-      nextPrice !== (Number(prod.price_won) || 0) ||
-      nextDiscount !== (Number(prod.discount_won) || 0) ||
+      nextList !== oldList ||
+      nextDiscount !== oldDiscount ||
       nextMileage !== oldMileage;
     if (amountsChanged) {
       const linkCol = table === "crm_memberships" ? "membership_id" : table === "crm_passes" ? "pass_id" : "rental_id";

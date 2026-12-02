@@ -3826,7 +3826,7 @@ function MemberPaymentsSection({
         method: "PATCH",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({
-          product_price_won: v.priceWon,
+          product_list_price_won: v.listPriceWon,
           product_discount_won: v.discountWon,
           product_mileage_used: v.mileageUsed,
           product_vat_included: v.vatIncluded,
@@ -4276,7 +4276,11 @@ function MemberPaymentsSection({
           busy={busyId === editDialogFor.id}
           error={editDialogError}
           initial={{
-            priceWon: editDialogFor.product_price_won ?? editDialogFor.amount_won ?? 0,
+            // 정가 = 이 결제액 + 할인 + 마일리지 (price_won 은 이미 할인 후라 그대로 쓰면 할인이 두 번 빠진다)
+            listPriceWon:
+              (editDialogFor.amount_won ?? 0) +
+              (editDialogFor.product_discount_won ?? 0) +
+              (editDialogFor.mileage_used ?? 0),
             discountWon: editDialogFor.product_discount_won ?? 0,
             mileageUsed: editDialogFor.mileage_used ?? 0,
             vatIncluded: !!editDialogFor.product_vat_included,
@@ -6478,6 +6482,14 @@ function HoldingDetailModal({
   const [savingPw, setSavingPw] = useState(false);
   // 이 상품의 진행 중(active) 홀딩 기록 — 헤더 칩(홀딩/홀딩예정)·기간 표시용
   const [activePause, setActivePause] = useState<{ start_date: string; end_date: string } | null>(null);
+  /** 이 상품의 실제 결제 금액(결제 기록 합). 결제 기록이 없으면 null → price_won(이미 할인 후) 사용 */
+  const [paidWon, setPaidWon] = useState<number | null>(null);
+  const finalPaidWon = paidWon ?? Math.max(0, detail?.priceWon ?? 0);
+  // 정가 = 실결제 + 할인 + 마일리지 (price_won 에 마일리지가 빠져 있든 아니든 결제 기록 기준이면 항상 맞다)
+  const listPriceWon =
+    paidWon != null
+      ? paidWon + (detail?.discountWon ?? 0) + (detail?.mileageUsed ?? 0)
+      : (detail?.priceWon ?? 0) + (detail?.discountWon ?? 0);
   // 홀딩 헤더 칩: crm_pauses 기준(오늘이 기간 내=hold / 시작 전=hold_scheduled). is_paused 플래그 아님.
   const holdTodayKst2 = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
   const holdHeader: "hold" | "hold_scheduled" | null = activePause
@@ -6584,11 +6596,28 @@ function HoldingDetailModal({
     setSaving(false);
     setAssigningLocker(false);
     setActivePause(null);
+    setPaidWon(null);
     if (!open) return;
     (async () => {
       try {
         const token = await getIdToken();
         if (!token) return;
+        // 🚨 최종 결제 금액 = 실제 결제 기록(crm_payments) 합. price_won 은 이미 할인이 빠진 값이고
+        //    마일리지는 경로마다 빠져 있기도·아니기도 해서 price_won 으로 역산하면 틀린다(2026-12-02).
+        if (detail?.id && (detail.kind === "membership" || detail.kind === "rental")) {
+          const col = detail.kind === "membership" ? "membership_id" : "rental_id";
+          fetch(`/api/crm/payments?member_id=${memberId}`, {
+            headers: { authorization: `Bearer ${token}` },
+            cache: "no-store",
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((j) => {
+              const rows = ((j?.payments ?? []) as { amount_won: number; status: string; membership_id: number | null; rental_id: number | null }[])
+                .filter((r) => r[col] === detail.id && (r.status === "completed" || r.status === "refunded"));
+              if (rows.length > 0) setPaidWon(rows.reduce((sum, r) => sum + (r.amount_won ?? 0), 0));
+            })
+            .catch(() => {});
+        }
         const res = await fetch("/api/crm/bootstrap", {
           headers: { authorization: `Bearer ${token}` },
           cache: "no-store",
@@ -6801,7 +6830,7 @@ function HoldingDetailModal({
                 : []),
               [
                 "상품 금액",
-                `${formatWon(detail.priceWon ?? 0)}원${detail.vatIncluded ? " (부가세 포함)" : " (부가세 별도)"}`,
+                `${formatWon(listPriceWon)}원${detail.vatIncluded ? " (부가세 포함)" : " (부가세 별도)"}`,
               ],
               [
                 "할인 금액",
@@ -6816,12 +6845,7 @@ function HoldingDetailModal({
               [
                 "최종 결제 금액",
                 <span key="final" className="font-bold text-[#6B7B3A] dark:text-[#A8B87A]">
-                  {formatWon(
-                    Math.max(
-                      0,
-                      (detail.priceWon ?? 0) - (detail.discountWon ?? 0) - (detail.mileageUsed ?? 0)
-                    )
-                  )}
+                  {formatWon(finalPaidWon)}
                   원{detail.vatIncluded ? " (부가세 포함)" : " (부가세 별도)"}
                 </span>,
               ],
@@ -7289,10 +7313,7 @@ function HoldingDetailModal({
     <RefundDialog
       open={refundOpen}
       productName={detail?.name ?? (detail?.kind === "rental" ? "대여권" : "회원권")}
-      paidWon={Math.max(
-        0,
-        (detail?.priceWon ?? 0) - (detail?.discountWon ?? 0) - (detail?.mileageUsed ?? 0)
-      )}
+      paidWon={finalPaidWon}
       mileageUsed={detail?.mileageUsed ?? 0}
       busy={refunding}
       error={error}
@@ -7641,6 +7662,7 @@ function UsageIssueModal({
   const [pickedProductId, setPickedProductId] = useState<number | null>(null);
   // 라인 합계 = (상품 순금액) + (구성 상품 가격 합)
   const lineTotal = (c: CartLine) =>
+    // money-ok: 발급 폼·장바구니의 priceWon=정가 입력값(DB price_won 아님)
     Math.max(0, c.priceWon - c.discountWon) +
     (c.components ?? []).reduce((s, k) => s + Math.max(0, Math.floor(k.price_won ?? 0)), 0);
   const cartTotalPrice = cart.reduce((s, c) => s + lineTotal(c), 0);
@@ -7656,6 +7678,7 @@ function UsageIssueModal({
   const ownedMileage = Math.max(0, memberMileage);
   // 장바구니가 있으면 장바구니 합계, 없으면 현재 폼 항목(바로 결제) 순금액 + 묶음 구성 가격 합.
   const formNetPrice = name.trim()
+    // money-ok: 발급 폼·장바구니의 priceWon=정가 입력값(DB price_won 아님)
     ? Math.max(0, priceWon - discountWon) +
       pickedComponents.reduce((s, k) => s + Math.max(0, Math.floor(k.price_won ?? 0)), 0)
     : 0;
@@ -7964,6 +7987,7 @@ function UsageIssueModal({
       // 서버 스키마상 price_won = 실결제(할인 후) 로 저장돼야 함.
       // detail 팝업이 '정가 = price_won + discount_won' 로 역산하므로,
       // 클라이언트에서 net(=정가-할인) 을 계산해 price_won 으로 보낸다.
+      // money-ok: 발급 폼·장바구니의 priceWon=정가 입력값(DB price_won 아님)
       const linePriceNet = Math.max(0, (line.priceWon ?? 0) - (line.discountWon ?? 0));
       if (line.type === "membership") {
         res = await fetch("/api/crm/memberships", {
@@ -8579,6 +8603,7 @@ function UsageIssueModal({
           <div className="text-[11.5px] text-[#6B5D47] dark:text-zinc-400 -mt-1">
             정가 {formatWon(priceWon)}원 · 할인 {formatWon(discountWon)}원 → 실결제{" "}
             <strong className="text-[#6B7B3A] dark:text-[#A8B87A]">
+              {/* money-ok: 발급 폼 priceWon=정가 입력값 */}
               {formatWon(Math.max(0, priceWon - discountWon))}원
             </strong>
           </div>
@@ -8707,6 +8732,7 @@ function UsageIssueModal({
                 {cart.map((c, i) => {
                   const typeLbl =
                     c.type === "membership" ? "회원권" : c.type === "locker" ? "락커" : "운동복";
+                  // money-ok: 발급 폼·장바구니의 priceWon=정가 입력값(DB price_won 아님)
                   const net = Math.max(0, c.priceWon - c.discountWon);
                   return (
                     <li
@@ -9227,6 +9253,7 @@ function PassIssueModal({
           service_sessions: serviceSessions || 0,
           session_minutes: sessionMinutes,
           // price_won = 할인 적용 후 실결제가, discount_won = 할인액(기록용)
+          // money-ok: 발급 폼·장바구니의 priceWon=정가 입력값(DB price_won 아님)
           price_won: Math.max(0, priceWon - discountWon),
           discount_won: discountWon,
           coupon_issue_id: coupon?.issueId,
@@ -9638,6 +9665,7 @@ function PassIssueModal({
           <span className="text-[13.5px] font-semibold text-[#3A342A] dark:text-zinc-200">최종 결제 금액</span>
           <span className="text-[17px] font-bold text-[#6B7B3A] dark:text-[#A8B87A] tabular-nums">
             {formatWon(
+              // money-ok: 발급 폼·장바구니의 priceWon=정가 입력값(DB price_won 아님)
               Math.max(0, priceWon - discountWon) +
                 pickedComponents.reduce((s, c) => s + Math.max(0, Math.floor(c.price_won ?? 0)), 0)
             )}

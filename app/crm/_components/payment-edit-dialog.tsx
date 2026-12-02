@@ -14,7 +14,8 @@ import { useState } from "react";
  *   이미 받은 결제를 고치는 창이라 금액이 몰래 바뀌면 안 된다.
  */
 export interface PaymentEditValue {
-  priceWon: number;
+  /** 정가 — 할인·마일리지 빼기 전. 최종 결제 금액 = 정가 − 할인 − 마일리지 */
+  listPriceWon: number;
   discountWon: number;
   mileageUsed: number;
   /** 부가세 포함 금액인지 */
@@ -94,7 +95,7 @@ function Body({
   onClose: () => void;
   onSubmit: (v: PaymentEditValue) => void;
 }) {
-  const [price, setPrice] = useState(String(initial.priceWon));
+  const [price, setPrice] = useState(String(initial.listPriceWon));
   const [discount, setDiscount] = useState(String(initial.discountWon));
   const [mileage, setMileage] = useState(String(initial.mileageUsed));
   const [vatIncluded, setVatIncluded] = useState(initial.vatIncluded);
@@ -110,14 +111,15 @@ function Body({
   const [note, setNote] = useState(initial.note);
 
   const num = (v: string) => Math.max(0, Math.trunc(Number(v.replace(/[^\d]/g, "")) || 0));
-  const priceWon = num(price);
+  const listPriceWon = num(price);
   const discountWon = num(discount);
   const mileageUsed = num(mileage);
-  const finalWon = Math.max(0, priceWon - discountWon - mileageUsed);
+  // money-ok: listPriceWon 은 정가(할인 전) — 여기서 빼는 게 맞다
+  const finalWon = Math.max(0, listPriceWon - discountWon - mileageUsed);
   // 이미 쓴 만큼은 되돌릴 수 있고, 추가로 쓸 수 있는 건 보유 잔액까지
   const mileageCap = initial.mileageUsed + memberMileage;
   const mileageOver = mileageUsed > mileageCap;
-  const overPrice = discountWon + mileageUsed > priceWon;
+  const overPrice = discountWon + mileageUsed > listPriceWon;
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
@@ -128,8 +130,8 @@ function Body({
           <div className="mt-0.5 text-[12px] text-[#8C8270] dark:text-zinc-500 truncate">{productName}</div>
         </div>
         <div className="p-4 space-y-3">
-          <Field label="상품 금액" suffix="원">
-            <input inputMode="numeric" value={priceWon.toLocaleString()} onChange={(e) => setPrice(e.target.value)} className={inputCls} />
+          <Field label="상품 금액(정가)" suffix="원">
+            <input inputMode="numeric" value={listPriceWon.toLocaleString()} onChange={(e) => setPrice(e.target.value)} className={inputCls} />
           </Field>
           <Field label="할인 금액" suffix="원">
             <input inputMode="numeric" value={discountWon.toLocaleString()} onChange={(e) => setDiscount(e.target.value)} className={inputCls} />
@@ -251,7 +253,7 @@ function Body({
             disabled={busy || mileageOver}
             onClick={() =>
               onSubmit({
-                priceWon,
+                listPriceWon,
                 discountWon,
                 mileageUsed,
                 vatIncluded,

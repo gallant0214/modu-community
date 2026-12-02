@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "prebuild": "node scripts/check-crm-permission-gates.mjs",
+    "prebuild": "node scripts/check-crm-permission-gates.mjs && node scripts/check-crm-money-rules.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

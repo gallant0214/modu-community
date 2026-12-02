@@ -528,6 +528,7 @@ export async function quoteCart(opts: {
     });
   }
 
+  // money-ok: listPriceWon=정가, 쿠폰 할인을 여기서 처음 뺀다
   const afterCoupon = Math.max(0, listPriceWon - couponDiscountWon);
 
   /* ── 마일리지 ─────────────────────────────────────── */
