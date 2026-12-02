@@ -1,5 +1,5 @@
 import { supabase } from "@/app/lib/supabase";
-import { fetchRefundSales } from "@/app/lib/crm-sales-issuance";
+import { fetchIssuanceSales, fetchRefundSales } from "@/app/lib/crm-sales-issuance";
 import { fetchSales, saleCategory, type SalesCategory } from "@/app/lib/crm-sales";
 import { perSessionFee } from "@/app/lib/crm-commission";
 import {
@@ -204,34 +204,9 @@ export async function computeSettlement(
       : startDate
     : startDate;
   if (issuanceStart < nextMonth) {
-    const [im, ip, ir, cardPays] = await Promise.all([
-      pageAll<{ price_won: number | null }>((f, t) =>
-        supabase
-          .from("crm_memberships")
-          .select("price_won")
-          .eq("center_id", centerId)
-          .gte("start_date", issuanceStart)
-          .lt("start_date", nextMonth)
-          .range(f, t)
-      ),
-      pageAll<{ price_won: number | null }>((f, t) =>
-        supabase
-          .from("crm_passes")
-          .select("price_won")
-          .eq("center_id", centerId)
-          .gte("issued_at", issuanceStart)
-          .lt("issued_at", nextMonth)
-          .range(f, t)
-      ),
-      pageAll<{ price_won: number | null }>((f, t) =>
-        supabase
-          .from("crm_rentals")
-          .select("price_won")
-          .eq("center_id", centerId)
-          .gte("start_date", issuanceStart)
-          .lt("start_date", nextMonth)
-          .range(f, t)
-      ),
+    // 🚨 결제일 기준(2026-12-01) — 대시보드·통계와 같은 함수(fetchIssuanceSales)를 쓴다.
+    const [issued, cardPays] = await Promise.all([
+      fetchIssuanceSales(centerId, issuanceStart, nextMonth),
       // 컷오프 이후 카드 결제액 (카드 수수료 계산용)
       pageAll<{ amount_won: number | null }>((f, t) =>
         supabase
@@ -239,26 +214,15 @@ export async function computeSettlement(
           .select("amount_won")
           .eq("center_id", centerId)
           .eq("method", "card")
-          .eq("status", "completed")
+          .in("status", ["completed", "refunded"])
           .gte("paid_at", `${issuanceStart}T00:00:00+09:00`)
           .lt("paid_at", `${nextMonth}T00:00:00+09:00`)
           .range(f, t)
       ),
     ]);
-    for (const m of im) {
-      const v = m.price_won ?? 0;
-      totalRevenue += v;
-      revenueMix.membership += v;
-    }
-    for (const p of ip) {
-      const v = p.price_won ?? 0;
-      totalRevenue += v;
-      revenueMix.lesson += v;
-    }
-    for (const r of ir) {
-      const v = r.price_won ?? 0;
-      totalRevenue += v;
-      revenueMix.rental += v;
+    for (const it of issued) {
+      totalRevenue += it.amount_won;
+      revenueMix[it.category] += it.amount_won;
     }
     for (const c of cardPays) cardSales += c.amount_won ?? 0;
   }

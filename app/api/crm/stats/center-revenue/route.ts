@@ -4,7 +4,7 @@ import { requireCrmContext, isCrmError } from "@/app/lib/crm-auth";
 import { ctxHasPermission } from "@/app/lib/crm-permissions";
 import { fetchSales, saleCategory, buildRegistrationClassifier } from "@/app/lib/crm-sales";
 import { cached, crmCacheKey } from "@/app/lib/cache";
-import { fetchRefundSales } from "@/app/lib/crm-sales-issuance";
+import { fetchIssuanceSales, fetchRefundSales } from "@/app/lib/crm-sales-issuance";
 
 export const dynamic = "force-dynamic";
 
@@ -160,54 +160,9 @@ export async function GET(request: Request) {
       ? (nextYmd(cutoffYmd) > startDate ? nextYmd(cutoffYmd) : startDate)
       : startDate;
   if (issuanceStart < nextMonth) {
-    // 기간: [issuanceStart, nextMonth) 을 issued_at/start_date 기준으로 조회
-    const [issMemberships, issPasses, issRentals] = await Promise.all([
-      paginateAll<{
-        price_won: number;
-        payment_method: string | null;
-        start_date?: string | null;
-        purchased_at?: string | null;
-        member_id: number | null;
-      }>((f, t) =>
-        // crm_memberships 에는 registration_type 이 없다 → 회원의 최초 구매일로 판정.
-        supabase
-          .from("crm_memberships")
-          .select("price_won, payment_method, start_date, purchased_at, member_id")
-          .eq("center_id", ctx.centerId)
-          .gte("start_date", issuanceStart)
-          .lt("start_date", nextMonth)
-          .range(f, t)
-      ),
-      paginateAll<{
-        price_won: number;
-        payment_method: string | null;
-        issue_type: string | null;
-        issued_at: string | null;
-        member_id: number | null;
-      }>((f, t) =>
-        supabase
-          .from("crm_passes")
-          .select("price_won, payment_method, issue_type, issued_at, member_id")
-          .eq("center_id", ctx.centerId)
-          .gte("issued_at", issuanceStart)
-          .lt("issued_at", nextMonth)
-          .range(f, t)
-      ),
-      paginateAll<{
-        price_won: number;
-        payment_method: string | null;
-        start_date?: string | null;
-        member_id: number | null;
-      }>((f, t) =>
-        supabase
-          .from("crm_rentals")
-          .select("price_won, payment_method, start_date, member_id")
-          .eq("center_id", ctx.centerId)
-          .gte("start_date", issuanceStart)
-          .lt("start_date", nextMonth)
-          .range(f, t)
-      ),
-    ]);
+    // 🚨 결제일 기준(2026-12-01 사장님 결정) — 대시보드·정산과 같은 함수.
+    //    예전엔 회원권·대여권을 이용 시작일 달에 넣어 재무 시트와 어긋났다.
+    const issued = await fetchIssuanceSales(ctx.centerId, issuanceStart, nextMonth);
 
     const applyIssuance = (
       priceWon: number,
@@ -240,18 +195,10 @@ export async function GET(request: Request) {
       regTotal[regKey] += priceWon;
     };
 
-    // 발급분도 동일 기준(회원의 최초 구매일)으로 신규/재등록 판정
-    for (const m of issMemberships) {
-      const key = regClassifier.classify(m.member_id, null, m.purchased_at ?? m.start_date);
-      applyIssuance(m.price_won ?? 0, m.payment_method, key, "membership");
-    }
-    for (const p of issPasses) {
-      const key = regClassifier.classify(p.member_id, null, p.issued_at);
-      applyIssuance(p.price_won ?? 0, p.payment_method, key, "pass");
-    }
-    for (const r of issRentals) {
-      const key = regClassifier.classify(r.member_id, null, r.start_date);
-      applyIssuance(r.price_won ?? 0, r.payment_method, key, "membership");
+    // 신규/재등록 판정은 회원의 최초 구매일 기준(결제일로 비교)
+    for (const it of issued) {
+      const key = regClassifier.classify(it.member_id, null, it.ymd);
+      applyIssuance(it.amount_won, it.method, key, it.category === "lesson" ? "pass" : "membership");
     }
   }
   // ── 환불: '환불한 달' 에 마이너스로 반영 (결제한 달 매출은 건드리지 않는다) ──

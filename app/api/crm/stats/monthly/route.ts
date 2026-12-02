@@ -81,11 +81,14 @@ export async function GET(request: Request) {
 
   let membershipQuery = supabase
     .from("crm_memberships")
-    .select("id, seller_member_id, price_won, payment_method, start_date, status")
+    .select("id, seller_member_id, price_won, payment_method, start_date, purchased_at, status")
     .eq("center_id", ctx.centerId)
     .neq("status", "deleted")
-    .gte("start_date", startDate)
-    .lt("start_date", nextMonth);
+    // 🚨 결제(구매)일 기준(2026-12-01). 구매일이 비어 있는 옛 건만 시작일로.
+    .or(
+      `and(purchased_at.gte.${startDate},purchased_at.lt.${nextMonth}),` +
+        `and(purchased_at.is.null,start_date.gte.${startDate},start_date.lt.${nextMonth})`
+    );
 
   // 예약 (해당 월 attended 기준)
   let resQuery = supabase

@@ -13,8 +13,12 @@ export interface IssuanceSale {
   amount_won: number;
   category: SalesCategory;
   member_id: number | null;
-  /** 매출 귀속일(KST, YYYY-MM-DD) — 회원권·대여권=시작일, 수강권=발급일 */
+  /** 매출 귀속일(KST, YYYY-MM-DD) = **결제일** (2026-12-01 사장님 결정) */
   ymd: string;
+  /** 결제수단 cash/card/transfer/etc */
+  method: string | null;
+  /** crm_payments.id */
+  payment_id: number;
 }
 
 async function pageAll<T>(
@@ -50,9 +54,26 @@ export async function salesCutoffYmd(centerId: number): Promise<string | null> {
   return new Date(new Date(maxTx).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
+/** 상품 연결이 끊긴 결제(예전 환불 방식 = 상품 삭제)의 종류를 상품명으로 추정 */
+function categoryFromLabel(label: string | null): SalesCategory {
+  const name = (label ?? "").trim();
+  const kind = rentalKindKey(name, null);
+  if (kind === "locker") return "locker";
+  if (kind === "apparel") return "rental";
+  if (/PT|수강|레슨|필라테스|클래스|OT|O\.T/i.test(name) && !/이용권|회원권|개월|일권/.test(name)) return "lesson";
+  return "membership";
+}
+
 /**
- * [startYmd, endExclYmd) 중 **원장이 커버하지 못하는 구간**의 발급 매출.
+ * [startYmd, endExclYmd) 중 **원장이 커버하지 못하는 구간**의 CRM 매출 — **결제일 기준**.
  * 원장 컷오프 다음날부터만 집계하므로 fetchSales() 결과와 그대로 더해도 이중집계되지 않는다.
+ *
+ * 🚨 2026-12-01 사장님 결정: 매출은 '결제한 날' 달에 잡는다.
+ *    예전엔 회원권·대여권을 '이용 시작일' 달에 넣어서, 11월에 결제한 12월 시작 재등록이
+ *    11월 매출에서 빠지고(9건 1,232,915원) 10월 결제분이 11월에 들어와 재무 시트와 어긋났다.
+ *    이제 crm_payments(paid_at, 취소 제외) 를 그대로 쓴다 — 매출 리스트(crm-sales-list)와 같은 원천.
+ *    환불은 fetchRefundSales 가 '환불한 달'에 마이너스로 따로 뺀다(환불된 결제도 결제한 달 매출엔 남긴다).
+ *    금액 = 실제 결제액(amount_won). 상품가(price_won)와 달리 마일리지·할인 차감 후 금액이다.
  */
 export async function fetchIssuanceSales(
   centerId: number,
@@ -63,52 +84,60 @@ export async function fetchIssuanceSales(
   const from = cutoff && nextYmd(cutoff) > startYmd ? nextYmd(cutoff) : startYmd;
   if (from >= endExclYmd) return [];
 
-  const [ms, ps, rs] = await Promise.all([
-    pageAll<{ price_won: number | null; member_id: number | null; start_date: string }>((f, t) =>
-      supabase
-        .from("crm_memberships")
-        .select("price_won, member_id, start_date")
-        .eq("center_id", centerId)
-        .gte("start_date", from)
-        .lt("start_date", endExclYmd)
-        .range(f, t)
-    ),
-    pageAll<{ price_won: number | null; member_id: number | null; issued_at: string }>((f, t) =>
-      supabase
-        .from("crm_passes")
-        .select("price_won, member_id, issued_at")
-        .eq("center_id", centerId)
-        .gte("issued_at", from)
-        .lt("issued_at", endExclYmd)
-        .range(f, t)
-    ),
-    pageAll<{ price_won: number | null; member_id: number | null; item_name: string | null; memo: string | null; start_date: string }>(
-      (f, t) =>
-        supabase
-          .from("crm_rentals")
-          .select("price_won, member_id, item_name, memo, start_date")
-          .eq("center_id", centerId)
-          .gte("start_date", from)
-          .lt("start_date", endExclYmd)
-          .range(f, t)
-    ),
-  ]);
+  type PayRow = {
+    id: number;
+    member_id: number | null;
+    amount_won: number | null;
+    paid_at: string;
+    method: string | null;
+    membership_id: number | null;
+    pass_id: number | null;
+    rental_id: number | null;
+    product_label: string | null;
+  };
+  const pays = await pageAll<PayRow>((f, t) =>
+    supabase
+      .from("crm_payments")
+      .select("id, member_id, amount_won, paid_at, method, membership_id, pass_id, rental_id, product_label")
+      .eq("center_id", centerId)
+      .in("status", ["completed", "refunded"])
+      .gte("paid_at", `${from}T00:00:00+09:00`)
+      .lt("paid_at", `${endExclYmd}T00:00:00+09:00`)
+      .order("id")
+      .range(f, t)
+  );
+
+  // 대여권은 락커/운동복을 갈라야 한다 — 실물 이름으로.
+  const rentalIds = Array.from(new Set(pays.map((p) => p.rental_id).filter((v): v is number => !!v)));
+  const rentalById = new Map<number, { item_name: string | null; memo: string | null }>();
+  for (let i = 0; i < rentalIds.length; i += 500) {
+    const { data } = await supabase
+      .from("crm_rentals")
+      .select("id, item_name, memo")
+      .eq("center_id", centerId)
+      .in("id", rentalIds.slice(i, i + 500));
+    for (const r of (data ?? []) as { id: number; item_name: string | null; memo: string | null }[]) {
+      rentalById.set(Number(r.id), { item_name: r.item_name, memo: r.memo });
+    }
+  }
 
   const out: IssuanceSale[] = [];
-  for (const m of ms) {
-    out.push({ amount_won: m.price_won ?? 0, category: "membership", member_id: m.member_id, ymd: m.start_date });
-  }
-  for (const p of ps) {
-    out.push({ amount_won: p.price_won ?? 0, category: "lesson", member_id: p.member_id, ymd: String(p.issued_at).slice(0, 10) });
-  }
-  for (const r of rs) {
-    // 대여권은 락커/운동복이 섞여 있다 — 대시보드가 둘을 나눠 보여주므로 종류로 가른다.
-    const kind = rentalKindKey(r.item_name, r.memo);
+  for (const p of pays) {
+    let category: SalesCategory;
+    if (p.membership_id) category = "membership";
+    else if (p.pass_id) category = "lesson";
+    else if (p.rental_id) {
+      const r = rentalById.get(p.rental_id);
+      category =
+        rentalKindKey(r?.item_name ?? p.product_label ?? null, r?.memo ?? null) === "locker" ? "locker" : "rental";
+    } else category = categoryFromLabel(p.product_label);
     out.push({
-      amount_won: r.price_won ?? 0,
-      category: kind === "locker" ? "locker" : "rental",
-      member_id: r.member_id,
-      ymd: r.start_date,
+      amount_won: p.amount_won ?? 0,
+      category,
+      member_id: p.member_id,
+      ymd: new Date(new Date(p.paid_at).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10),
+      method: p.method,
+      payment_id: Number(p.id),
     });
   }
   return out;
@@ -213,10 +242,10 @@ export async function fetchRefundSales(
   for (const r of refunds) {
     const p = r.payment_id ? payById.get(r.payment_id) : undefined;
     if (!p) continue;
-    const category = categoryOf(p);
-    // 🚨 상품 연결이 끊긴 환불(2026-09-26 이전 방식 = 환불 시 상품을 삭제) 은 건너뛴다.
-    //    그 건은 발급 레코드가 사라져 **원매출이 이미 매출에서 빠졌다** — 또 빼면 이중 차감.
-    if (!category) continue;
+    // 상품 연결이 끊긴 환불(2026-09-26 이전 방식 = 환불 시 상품을 삭제)도 뺀다.
+    // 매출이 결제(crm_payments) 기준이 된 뒤(2026-12-01)로는 그 결제가 매출에 그대로 남아 있으므로
+    // 환불도 함께 빼야 맞다. 종류는 상품명으로 추정.
+    const category = categoryOf(p) ?? categoryFromLabel(p.product_label);
     out.push({
       amount_won: -Math.abs(r.amount_won ?? 0),
       category,
