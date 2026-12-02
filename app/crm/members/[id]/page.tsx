@@ -965,6 +965,7 @@ export default function CrmMemberDetailPage() {
         open={passOpen}
         onClose={() => setPassOpen(false)}
         memberId={member.id}
+        memberMileage={member.mileage}
         staffList={staffList}
         myMemberId={myMemberId}
         onSuccess={(passId) => {
@@ -7562,6 +7563,8 @@ interface PassProduct {
   type?: string;
   capacity?: number | null;
   components?: BundleComp[];
+  /** 상품관리 '이 상품 구매 시 마일리지 사용 허용' (없으면 허용) */
+  mileage_usable?: boolean;
 }
 
 function UsageIssueModal({
@@ -9085,12 +9088,15 @@ function PassIssueModal({
   open,
   onClose,
   memberId,
+  memberMileage,
   staffList,
   onSuccess,
 }: {
   open: boolean;
   onClose: () => void;
   memberId: number;
+  /** 회원 보유 마일리지 — '보유 마일리지 사용' 한도 */
+  memberMileage: number;
   staffList: { id: number; display_name: string; role: string; status: string }[];
   myMemberId?: number | null;
   onSuccess: (passId: number) => void;
@@ -9136,6 +9142,17 @@ function PassIssueModal({
   // 판매자·담당 강사 미선택 → 발급 창 가운데에 잠깐 안내
   const [centerAlertNode, showCenterAlert] = useCrmCenterAlert();
 
+  // 보유 마일리지로 결제 — 상품관리에서 '마일리지 사용 허용'이 켜진 상품만(상품 없이 직접 입력은 허용)
+  const [useMileage, setUseMileage] = useState(false);
+  const [mileageUse, setMileageUse] = useState(0);
+  const pickedPassProduct = passProducts.find((pp) => pp.id === pickedProductId) ?? null;
+  const mileageAllowed = pickedPassProduct ? pickedPassProduct.mileage_usable !== false : true;
+  const ownedMileage = Math.max(0, Math.floor(memberMileage || 0));
+  // 마일리지는 수강권 금액(할인 후)에만 쓴다 — 묶음 구성품은 따로 결제된다
+  // money-ok: 발급 폼의 priceWon=정가 입력값(DB price_won 아님), 할인 1회만 뺌
+  const maxPassMileage = mileageAllowed ? Math.min(ownedMileage, Math.max(0, priceWon - discountWon)) : 0;
+  const appliedPassMileage = useMileage ? Math.min(mileageUse, maxPassMileage) : 0;
+
   // 🚨 담당 강사·판매자는 자동으로 채우지 않는다 — 열 때마다 비우고 직접 고르게 한다.
   //    (공용 '스페셜바디' 계정으로 발급하면 담당 강사가 그 계정으로 자동 지정돼
   //     강사 매출이 엉뚱한 줄로 간 사고, 2026-11-09)
@@ -9144,6 +9161,8 @@ function PassIssueModal({
       setTrainerId("");
       setCoTrainerIds([]);
       setSellerId("");
+      setUseMileage(false);
+      setMileageUse(0);
     }
   }, [open]);
 
@@ -9205,6 +9224,9 @@ function PassIssueModal({
     setPriceWon(p.price_won ?? 0);
     setDiscountWon(0);
     setCoupon(null);
+    // 상품을 바꾸면 마일리지 사용도 처음부터 (허용 여부·한도가 상품마다 다르다)
+    setUseMileage(false);
+    setMileageUse(0);
     if (p.service_days && p.service_days > 0) {
       // service_days = 일수 기준 유효기간 → 달력계산 제외(unit=day)
       setDurationDays(p.service_days);
@@ -9256,6 +9278,8 @@ function PassIssueModal({
           // money-ok: 발급 폼·장바구니의 priceWon=정가 입력값(DB price_won 아님)
           price_won: Math.max(0, priceWon - discountWon),
           discount_won: discountWon,
+          // 보유 마일리지 사용액 — 서버가 잔고 차감·마일리지 내역 기록, 실결제 = price_won − 이 값
+          mileage_used: appliedPassMileage > 0 ? appliedPassMileage : undefined,
           coupon_issue_id: coupon?.issueId,
           coupon_product_type: passProducts.find((pp) => pp.id === pickedProductId)?.type ?? "personal",
           vat_included: vatIncluded,
@@ -9562,6 +9586,73 @@ function PassIssueModal({
             setDiscountWon(c ? c.discountWon : 0);
           }}
         />
+        {/* 보유 마일리지 사용 — 회원권 발급 창과 같은 모양 */}
+        <div
+          className={`rounded-lg border ${
+            useMileage
+              ? "border-[#B47B2A] bg-[#B47B2A]/5"
+              : "border-[#E8E0D0] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+          } ${maxPassMileage <= 0 ? "opacity-50" : ""}`}
+        >
+          <label
+            className={`flex items-center justify-between gap-3 px-3 py-2.5 ${
+              maxPassMileage <= 0 ? "cursor-not-allowed" : "cursor-pointer"
+            }`}
+          >
+            <span className="flex flex-col min-w-0">
+              <span className="text-[13px] font-semibold text-[#2A251D] dark:text-zinc-100">
+                보유 마일리지 사용
+              </span>
+              <span className="text-[11px] text-[#A89B80]">
+                {!mileageAllowed
+                  ? "이 상품은 마일리지로 구매할 수 없어요"
+                  : `보유 ${ownedMileage.toLocaleString()}P${
+                      maxPassMileage > 0 ? ` · 최대 ${maxPassMileage.toLocaleString()}P 사용 가능` : ""
+                    }`}
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={useMileage}
+              disabled={maxPassMileage <= 0}
+              onChange={(e) => {
+                const on = e.target.checked;
+                setUseMileage(on);
+                // 켜면 최대치로 채우고(직원이 조정), 끄면 0
+                setMileageUse(on ? maxPassMileage : 0);
+              }}
+              className="w-5 h-5 accent-[#B47B2A] shrink-0 disabled:opacity-40"
+            />
+          </label>
+          {useMileage && (
+            <div className="px-3 pb-3 -mt-0.5">
+              <div className="flex items-stretch gap-2">
+                <div className="flex-1 flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E8E0D0] dark:border-zinc-700 bg-white dark:bg-zinc-950">
+                  <input
+                    type="number"
+                    min={0}
+                    max={maxPassMileage}
+                    value={mileageUse === 0 ? "" : mileageUse}
+                    placeholder="0"
+                    onChange={(e) => {
+                      const v = Math.floor(Number(e.target.value) || 0);
+                      setMileageUse(Math.max(0, Math.min(v, maxPassMileage)));
+                    }}
+                    className="flex-1 min-w-0 bg-transparent text-right text-[15px] font-bold text-[#2A251D] dark:text-zinc-100 tabular-nums focus:outline-none"
+                  />
+                  <span className="text-[13px] font-semibold text-[#8C8270] shrink-0">P</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMileageUse(maxPassMileage)}
+                  className="px-3 rounded-lg border border-[#B47B2A] text-[#B47B2A] text-[12.5px] font-semibold hover:bg-[#B47B2A]/10 shrink-0"
+                >
+                  전액
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
         <div className="grid grid-cols-2 gap-2">
           <CrmField label="결제일" required>
             <input
@@ -9660,13 +9751,19 @@ function PassIssueModal({
             {error}
           </div>
         )}
-        {/* 최종 결제 금액 = (결제금액 − 할인) + 묶음 구성 합 */}
+        {/* 최종 결제 금액 = (결제금액 − 할인 − 마일리지) + 묶음 구성 합 */}
+        {appliedPassMileage > 0 && (
+          <div className="flex items-baseline justify-between px-1 mt-1.5 text-[12.5px] text-[#B47B2A] dark:text-amber-300">
+            <span>마일리지 사용</span>
+            <span className="tabular-nums font-semibold">−{appliedPassMileage.toLocaleString()}P</span>
+          </div>
+        )}
         <div className="flex items-baseline justify-between px-1 mt-1.5">
           <span className="text-[13.5px] font-semibold text-[#3A342A] dark:text-zinc-200">최종 결제 금액</span>
           <span className="text-[17px] font-bold text-[#6B7B3A] dark:text-[#A8B87A] tabular-nums">
             {formatWon(
               // money-ok: 발급 폼·장바구니의 priceWon=정가 입력값(DB price_won 아님)
-              Math.max(0, priceWon - discountWon) +
+              Math.max(0, priceWon - discountWon - appliedPassMileage) +
                 pickedComponents.reduce((s, c) => s + Math.max(0, Math.floor(c.price_won ?? 0)), 0)
             )}
             원

@@ -253,10 +253,12 @@ export async function POST(request: Request) {
   let productType: string | null = null;
   let groupCapacity = 1;
   let productAttendanceMileage = 0;
+  // 상품관리 '이 상품 구매 시 마일리지 사용 허용' (기본 허용)
+  let productMileageUsable = true;
   if (body.product_id) {
     const { data: prod } = await supabase
       .from("crm_products")
-      .select("id, type, capacity, attendance_mileage_earn")
+      .select("id, type, capacity, attendance_mileage_earn, mileage_usable")
       .eq("id", Number(body.product_id))
       .eq("center_id", ctx.centerId)
       .maybeSingle();
@@ -271,6 +273,7 @@ export async function POST(request: Request) {
         0,
         Math.floor(Number((prod as { attendance_mileage_earn?: number }).attendance_mileage_earn) || 0)
       );
+      productMileageUsable = (prod as { mileage_usable?: boolean | null }).mileage_usable !== false;
     }
   }
   // 수기 발급(상품 미선택)에서 넘어온 그룹 정원 사용.
@@ -293,6 +296,32 @@ export async function POST(request: Request) {
       : Math.max(0, Math.min(Math.floor(Number(body.paid_amount_won) || 0), netDue));
   const outstanding = netDue - paidAmount;
   const paymentStatus = outstanding <= 0 ? "paid" : paidAmount > 0 ? "partial" : "unpaid";
+
+  // 마일리지 결제 검사 — 쿠폰을 잠그거나 발급하기 전에 막는다
+  if (usedMileage > 0) {
+    if (!productMileageUsable) {
+      return NextResponse.json(
+        { error: "이 상품은 마일리지로 결제할 수 없어요. 상품관리에서 '마일리지 사용 허용'을 켜 주세요." },
+        { status: 400 }
+      );
+    }
+    if (usedMileage > priceWon) {
+      return NextResponse.json({ error: "마일리지는 결제 금액보다 많이 쓸 수 없어요" }, { status: 400 });
+    }
+    const { data: balRow } = await supabase
+      .from("crm_members")
+      .select("mileage")
+      .eq("id", memberId)
+      .eq("center_id", ctx.centerId)
+      .maybeSingle();
+    const balance = Math.max(0, Number((balRow as { mileage?: number } | null)?.mileage ?? 0));
+    if (usedMileage > balance) {
+      return NextResponse.json(
+        { error: `보유 마일리지(${balance.toLocaleString()}P)보다 많이 쓸 수 없어요` },
+        { status: 400 }
+      );
+    }
+  }
 
   // 쿠폰(선택) — INSERT 전에 먼저 '사용'으로 잠가 이중 사용을 막는다
   let couponIssueId: number | null = null;
