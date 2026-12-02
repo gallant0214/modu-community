@@ -37,9 +37,12 @@ export function commissionPayout(cfg: CommissionConfig, revenueExVat: number): n
 
 /**
  * 수강권 1건의 회당 수업료(부가세 제외). total_sessions 0 이면 전액.
- * 기준액 = 최종 결제 금액(정가 price_won − 할인 discount_won).
+ * 기준액 = 최종 결제 금액 = price_won.
+ * 🚨 price_won 은 이미 '할인 적용 후 실결제액'이다(발급 화면·회원앱 구매 모두 그렇게 저장).
+ *    discount_won 은 '얼마 깎았는지' 기록용이라 여기서 또 빼면 이중 할인이 된다
+ *    (2026-12-02: 이태희 180만−51만, 문호준 82.5만−5.5만 으로 수업료가 적게 계산된 사고).
  * 부가세 포함 건은 최종 결제 금액에서 부가세(÷1.1)를 뺀 공급가 기준.
- * 예) 정가 66만(부가세포함) − 할인 6만 = 60만 → 부가세제외 545,454 ÷ 총횟수.
+ * 예) 실결제 60만(부가세포함) → 부가세제외 545,455 ÷ 총횟수.
  */
 export function perSessionFee(pass: {
   price_won?: number | null;
@@ -47,7 +50,7 @@ export function perSessionFee(pass: {
   vat_included?: boolean | null;
   total_sessions?: number | null;
 }): number {
-  const net = Math.max(0, (pass.price_won ?? 0) - (pass.discount_won ?? 0));
+  const net = Math.max(0, pass.price_won ?? 0);
   const exVat = pass.vat_included ? Math.round(net / 1.1) : net;
   const total = pass.total_sessions ?? 0;
   return total > 0 ? Math.round(exVat / total) : exVat;
