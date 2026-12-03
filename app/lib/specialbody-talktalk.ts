@@ -1,7 +1,8 @@
 export const WAIT = 20 * 60_000;
 export const GRACE = 5 * 60_000;
-const visitGuide = `방문 상담은 사전 예약제로 운영하고 있습니다.
-아래에서 원하시는 날짜와 시간을 선택한 후 예약해 주시기 바랍니다.`;
+const visitGuide = `방문 상담 예약 링크를 보내드립니다.
+
+회원님께서 원하시는 날짜와 시간을 선택하시고 시간에 맞춰서 방문해 주시면 됩니다!`;
 const gymConsultation = { title: "헬스 상담 예약", url: "https://booking.naver.com/booking/13/bizes/445175/items/3697432" };
 const ptConsultation = { title: "PT 상담 예약", url: "https://booking.naver.com/booking/13/bizes/445175/items/3697107" };
 export const replies = {
