@@ -6343,6 +6343,8 @@ function HoldingDetailModal({
   const hasRecord = !!detail?.id;
 
   const [canEdit, setCanEdit] = useState(false);
+  // 결제 기록 없는 락커(자리만 배정)의 기간 수정은 락커 자리를 고치는 일이라 '락커 수정' 권한을 따른다
+  const [canEditLocker, setCanEditLocker] = useState(false);
   const [canRefund, setCanRefund] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -6626,6 +6628,7 @@ function HoldingDetailModal({
         if (res.ok) {
           const data = await res.json();
           setCanEdit(!!data.permissions?.["sales.edit"]);
+          setCanEditLocker(!!data.permissions?.["lockers.edit"]);
           setCanRefund(!!data.permissions?.["sales.refund"]);
         }
         // 이 상품(회원권/대여권)의 진행 중 홀딩 기록 조회 → 헤더 칩·기간 표시
@@ -6699,7 +6702,42 @@ function HoldingDetailModal({
   }, [open, canEdit, editable, detail?.startInEdit]);
 
   const saveEdit = async () => {
-    if (!detail?.id || !detail.kind || saving) return;
+    if (!detail?.kind || saving) return;
+    if (!detail.id && !detail.lockerAssignId) return;
+    // 🚨 결제 기록 없이 자리만 배정된 락커(이관 락커 등) — 고칠 수 있는 건 이용 기간뿐이고,
+    //    저장할 곳도 대여권이 아니라 락커 자리다. (예전엔 여기서 아무 일 없이 끝나 '저장이 안 됨')
+    if (!detail.id) {
+      if (!eExpires) return setError("만료일을 입력해 주세요");
+      if (!eStart && detail.startDate) return setError("시작일을 입력해 주세요");
+      if (eStart && eExpires < eStart) return setError("만료일이 시작일보다 빠를 수 없어요");
+      const lockerBody: Record<string, unknown> = { action: "update" };
+      if (eStart && eStart !== (detail.startDate ?? "")) lockerBody.start_date = eStart;
+      if (eExpires !== (detail.expiresAt ?? "")) lockerBody.expires_at = eExpires;
+      if (Object.keys(lockerBody).length === 1) {
+        setEditing(false); // 바뀐 게 없으면 그냥 닫는다
+        return;
+      }
+      setSaving(true);
+      setError("");
+      try {
+        const token = await getIdToken();
+        const res = await fetch(`/api/crm/lockers/${detail.lockerAssignId}`, {
+          method: "PATCH",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify(lockerBody),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(data?.error || "수정 실패");
+        setEditing(false);
+        onSaved();
+        onClose();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "네트워크 오류");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -6894,8 +6932,17 @@ function HoldingDetailModal({
 
           {editing ? (
             <div className="rounded-2xl border-2 border-[#6B7B3A]/40 bg-[#FBF7EB]/40 dark:bg-zinc-900/40 p-4 space-y-3">
-              <div className="text-[13px] font-semibold text-[#2A251D] dark:text-zinc-100">결제 상세 수정</div>
+              <div className="text-[13px] font-semibold text-[#2A251D] dark:text-zinc-100">
+                {hasRecord ? "결제 상세 수정" : "이용 기간 수정"}
+              </div>
+              {!hasRecord && (
+                <p className="text-[12px] text-[#8C8270] dark:text-zinc-400 leading-relaxed">
+                  결제 기록 없이 자리만 배정된 락커라 이용 기간만 수정할 수 있어요.
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-3">
+                {hasRecord && (
+                <>
                 <CrmField label="결제 금액(원)">
                   <input
                     className={`${crmInputClass} text-right`}
@@ -6959,6 +7006,8 @@ function HoldingDetailModal({
                     onChange={(e) => setEPaidAt(e.target.value)}
                   />
                 </CrmField>
+                </>
+                )}
                 <CrmField label="시작일">
                   <input
                     type="date"
@@ -6976,17 +7025,21 @@ function HoldingDetailModal({
                   />
                 </CrmField>
               </div>
-              <label className="flex items-center gap-2 text-[13px] text-[#3A342A] dark:text-zinc-300">
-                <input type="checkbox" checked={eVat} onChange={(e) => setEVat(e.target.checked)} />
-                부가세 포함 금액
-              </label>
-              <CrmField label="메모">
-                <textarea
-                  className={`${crmInputClass} min-h-[60px]`}
-                  value={eMemo}
-                  onChange={(e) => setEMemo(e.target.value)}
-                />
-              </CrmField>
+              {hasRecord && (
+                <>
+                  <label className="flex items-center gap-2 text-[13px] text-[#3A342A] dark:text-zinc-300">
+                    <input type="checkbox" checked={eVat} onChange={(e) => setEVat(e.target.checked)} />
+                    부가세 포함 금액
+                  </label>
+                  <CrmField label="메모">
+                    <textarea
+                      className={`${crmInputClass} min-h-[60px]`}
+                      value={eMemo}
+                      onChange={(e) => setEMemo(e.target.value)}
+                    />
+                  </CrmField>
+                </>
+              )}
 
               {/* 출석 마일리지 적립 — 이 회원의 이 회원권에만 개별 적용 */}
               {detail.kind === "membership" && (
@@ -7276,7 +7329,7 @@ function HoldingDetailModal({
                 onClose={() => setLockerPickerOpen(false)}
               />
               <div className="flex gap-2">
-                {editable && canEdit && (
+                {editable && (hasRecord ? canEdit : canEditLocker) && (
                   <button
                     onClick={startEdit}
                     className="flex-1 px-4 py-2.5 rounded-lg border border-[#6B7B3A] text-[#6B7B3A] dark:border-[#A8B87A] dark:text-[#A8B87A] text-[13.5px] font-semibold hover:bg-[#6B7B3A]/5"
