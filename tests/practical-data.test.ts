@@ -89,6 +89,33 @@ describe("옛 종목 주소 호환", () => {
   });
 });
 
+describe("앱에 내려주는 자료 묶음", () => {
+  it("파일 3개가 JSON 으로 풀리고 화면이 쓰는 자료와 같다", async () => {
+    const { practicalDataFiles, practicalDataManifest, PRACTICAL_DATA_VERSION } = await import(
+      "@/app/lib/data/practical-export"
+    );
+    expect(JSON.parse(practicalDataFiles.oral.json).oralSports).toEqual(oralSports);
+    expect(JSON.parse(practicalDataFiles.sports.json).practicalSports).toEqual(practicalSports);
+    const ex = JSON.parse(practicalDataFiles.exercises.json);
+    expect(ex.exercises).toEqual(exercises);
+    expect(ex.categories[0]).toBe("전체");
+    expect(ex.referenceCategories).toContain("남자 핏모델");
+
+    const manifest = practicalDataManifest("2026-12-05T00:00:00.000Z");
+    expect(manifest.version).toBe(PRACTICAL_DATA_VERSION);
+    for (const name of ["oral", "sports", "exercises"] as const) {
+      expect(manifest.files[name].hash).toMatch(/^[0-9a-f]{16}$/);
+      expect(manifest.files[name].bytes).toBe(Buffer.byteLength(practicalDataFiles[name].json));
+    }
+  });
+
+  it("옛 주소 연결은 넘겨받은 종목 목록 기준으로도 동작한다 (앱은 서버에서 받은 목록을 넘긴다)", () => {
+    const only = practicalSports.filter((s) => s.id === "golf");
+    expect(resolvePracticalSport("golf_1", only)?.sport.id).toBe("golf");
+    expect(resolvePracticalSport("basketball_disabled", only)).toBeNull();
+  });
+});
+
 describe("구술·보디빌딩 자료", () => {
   it("구술 종목 id 와 종목 안 문항 id 가 겹치지 않는다", () => {
     const ids = oralSports.map((s) => s.id);

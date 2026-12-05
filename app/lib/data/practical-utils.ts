@@ -1,5 +1,6 @@
 // 실기 평가기준 공용 헬퍼 — 자격별 탭 구성, 평가항목 수, 옛 종목 주소 호환.
-// 화면(practical-view)과 앱용 자료 API가 같은 규칙을 쓰도록 한곳에 둔다.
+// 홈페이지 화면과 앱(moducm-ios 가 이 파일을 그대로 복사해 쓴다)이 같은 규칙을 쓰도록 한곳에 둔다.
+// 앱에서도 돌아가야 하므로 이 파일에는 React·Next·Node 전용 코드를 넣지 않는다.
 import {
   practicalSports,
   type PracticalSport,
@@ -53,11 +54,22 @@ const LEGACY_BASE_ID: Record<string, string> = {
   horseriding: "horse",
 };
 
-const SPORT_BY_ID = new Map(practicalSports.map((s) => [s.id, s]));
+// 종목 목록별 id 색인 (앱은 서버에서 받은 최신 목록을 넘긴다)
+const indexCache = new WeakMap<readonly PracticalSport[], Map<string, PracticalSport>>();
+function indexOf(sports: readonly PracticalSport[]): Map<string, PracticalSport> {
+  let index = indexCache.get(sports);
+  if (!index) {
+    index = new Map(sports.map((s) => [s.id, s]));
+    indexCache.set(sports, index);
+  }
+  return index;
+}
 
 export function resolvePracticalSport(
   rawId: string,
+  sports: readonly PracticalSport[] = practicalSports,
 ): { sport: PracticalSport; cert: string | null } | null {
+  const SPORT_BY_ID = indexOf(sports);
   const exact = SPORT_BY_ID.get(rawId);
   if (exact) return { sport: exact, cert: null };
 
