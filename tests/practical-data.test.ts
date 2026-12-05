@@ -105,6 +105,8 @@ describe("앱에 내려주는 자료 묶음", () => {
     expect(manifest.version).toBe(PRACTICAL_DATA_VERSION);
     for (const name of ["oral", "sports", "exercises"] as const) {
       expect(manifest.files[name].hash).toMatch(/^[0-9a-f]{16}$/);
+      // 본문에 실린 해시 = 목록의 해시 (앱이 이 둘을 대조한다)
+      expect(JSON.parse(practicalDataFiles[name].json).hash).toBe(manifest.files[name].hash);
       expect(manifest.files[name].bytes).toBe(Buffer.byteLength(practicalDataFiles[name].json));
     }
   });

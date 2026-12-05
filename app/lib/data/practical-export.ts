@@ -28,12 +28,12 @@ const payloads: Record<PracticalDataName, unknown> = {
 };
 
 function build(name: PracticalDataName) {
-  const json = JSON.stringify(payloads[name]);
-  return {
-    json,
-    hash: createHash("sha256").update(json).digest("hex").slice(0, 16),
-    bytes: Buffer.byteLength(json),
-  };
+  const body = JSON.stringify(payloads[name]);
+  const hash = createHash("sha256").update(body).digest("hex").slice(0, 16);
+  // 본문 맨 앞에 해시를 같이 실어 보낸다. 배포가 바뀌는 순간 목록(새 것)과 본문(옛 것)이
+  // 엇갈려 내려가도, 앱이 "목록의 해시 = 본문의 해시"를 확인해 잘못 저장하지 않는다.
+  const json = `{"hash":"${hash}",${body.slice(1)}`;
+  return { json, hash, bytes: Buffer.byteLength(json) };
 }
 
 export const practicalDataFiles: Record<PracticalDataName, { json: string; hash: string; bytes: number }> = {
