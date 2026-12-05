@@ -9,8 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "sync-practical": "bash scripts/sync-practical-data.sh"
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@capacitor/android": "^8.1.0",
