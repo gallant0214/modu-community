@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useAuth } from "@/app/components/auth-provider";
+import { CrmModal } from "../_components/crm-modal";
 import { parsePhoneList as parseNumbers } from "@/app/lib/phone-list";
 import { LMS_MAX_BYTES, SMS_MAX_BYTES, smsByteLength, smsTypeFor } from "@/app/lib/sms-length";
 
@@ -58,6 +59,12 @@ interface Recipient {
 }
 
 const TEST_PHONE_KEY = "crm.sms.testPhone";
+
+/**
+ * 문자 캐시 충전 화면 — 솔라피 콘솔 '결제 및 잔액'.
+ * (솔라피 안내 문서 /guides/recharge-faq-balance-transfer 가 이 주소를 '결제 및 잔액' 페이지로 연결한다)
+ */
+const SMS_CHARGE_URL = "https://console.solapi.com/balance";
 
 /** 예약 발송 — 서버와 같은 범위 (5분 이후 ~ 90일 이내) */
 const SCHEDULE_MIN_LEAD_MS = 5 * 60_000;
@@ -204,10 +211,14 @@ export function SmsSendTab() {
   const notEnoughCash =
     estimatedCost != null && remain != null && estimatedCost > remain.balance;
 
-  const loadRemain = useCallback(async () => {
+  // 캐시 부족 안내 창 — 필요 금액·현재 잔액
+  const [cashShort, setCashShort] = useState<null | { need: number; balance: number; scheduled: boolean }>(null);
+
+  /** 잔액을 새로 불러온다. 캐시 잔액(원)을 돌려준다 — 못 불러오면 null */
+  const loadRemain = useCallback(async (): Promise<number | null> => {
     try {
       const token = await getIdToken();
-      if (!token) return;
+      if (!token) return null;
       const res = await fetch("/api/crm/sms/remain", {
         headers: { authorization: `Bearer ${token}` },
         cache: "no-store",
@@ -215,18 +226,30 @@ export function SmsSendTab() {
       const data = await res.json();
       if (data?.configured === false) {
         setRemainMsg("문자 발송 설정(API 키)이 아직 등록되지 않았어요.");
-        return;
+        return null;
       }
       if (data?.sender) setSender(data.sender);
       if (data?.ok) {
         setRemain({ balance: data.balance, point: data.point });
         if (data?.pricing) setPricing(data.pricing);
+        return Number(data.balance);
       }
-      else setRemainMsg(data?.message || "잔액을 불러오지 못했어요.");
+      setRemainMsg(data?.message || "잔액을 불러오지 못했어요.");
+      return null;
     } catch {
       setRemainMsg("잔액 조회 중 오류가 발생했어요.");
+      return null;
     }
   }, [getIdToken]);
+
+  // 충전하고 이 화면으로 돌아오면 잔액을 다시 읽는다
+  useEffect(() => {
+    const onFocus = () => {
+      loadRemain();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [loadRemain]);
 
   useEffect(() => {
     loadRemain();
@@ -331,6 +354,16 @@ export function SmsSendTab() {
       }
       if (scheduled.getTime() < Date.now() + SCHEDULE_MIN_LEAD_MS) {
         alert("예약 시각은 지금부터 5분 이후로 골라 주세요.");
+        return;
+      }
+    }
+    // 캐시가 모자라면 보내기 전에 막고 충전 안내 — 누르는 순간의 잔액으로 다시 확인한다
+    const need = isTest ? unitPrice : estimatedCost;
+    if (need != null && need > 0) {
+      const fresh = await loadRemain();
+      const balance = fresh ?? remain?.balance ?? null;
+      if (balance != null && need > balance) {
+        setCashShort({ need, balance, scheduled: !!scheduled });
         return;
       }
     }
@@ -628,7 +661,10 @@ export function SmsSendTab() {
               )}
               {notEnoughCash && (
                 <div className="rounded-lg bg-red-50 px-2.5 py-1.5 text-[11.5px] font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
-                  캐시 잔액이 부족해요. 충전 후 발송해 주세요.
+                  캐시 잔액이 부족해요. 충전 후 발송해 주세요.{" "}
+                  <a href={SMS_CHARGE_URL} target="_blank" rel="noreferrer" className="font-bold underline">
+                    충전하기
+                  </a>
                 </div>
               )}
             </dl>
@@ -745,7 +781,7 @@ export function SmsSendTab() {
           <button
             type="button"
             onClick={() => send("real")}
-            disabled={sending !== null || !canSubmit || notEnoughCash || (sendMode === "schedule" && !!schedError)}
+            disabled={sending !== null || !canSubmit || (sendMode === "schedule" && !!schedError)}
             className={`w-full px-5 py-3 rounded-lg text-[14px] font-bold text-white disabled:opacity-45 ${
               sendMode === "schedule" ? "bg-sky-700 hover:bg-sky-800" : "bg-[#B4472A] hover:bg-[#9c3d24]"
             }`}
@@ -800,6 +836,56 @@ export function SmsSendTab() {
       </div>
         </aside>
       </div>
+
+      <CrmModal open={!!cashShort} onClose={() => setCashShort(null)} title="캐시가 부족해요" size="sm">
+        {cashShort && (
+          <div className="space-y-3">
+            <p className="text-[13.5px] leading-relaxed text-[#3A342A] dark:text-zinc-200">
+              문자 캐시가 모자라서 <b>문자가 모두 전송되지 않을 수 있어요.</b>
+              {cashShort.scheduled
+                ? " 예약 문자는 발송 시각에 요금이 빠지니, 그 전에 충전해 두세요."
+                : " 충전한 뒤 다시 보내 주세요."}
+            </p>
+            <dl className="space-y-1.5 rounded-lg bg-[#FBF7EB] px-3 py-2.5 text-[13px] dark:bg-zinc-950">
+              <div className="flex justify-between gap-3">
+                <dt className="text-[#8C8270]">필요 금액</dt>
+                <dd className="font-bold text-[#2A251D] dark:text-zinc-100">{cashShort.need.toLocaleString()}원</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-[#8C8270]">현재 잔액</dt>
+                <dd className="font-semibold text-[#3A342A] dark:text-zinc-200">{cashShort.balance.toLocaleString()}원</dd>
+              </div>
+              <div className="flex justify-between gap-3 border-t border-[#E8E0D0] pt-1.5 dark:border-zinc-800">
+                <dt className="font-semibold text-red-600 dark:text-red-400">부족한 금액</dt>
+                <dd className="font-bold text-red-600 dark:text-red-400">
+                  {Math.ceil(cashShort.need - cashShort.balance).toLocaleString()}원
+                </dd>
+              </div>
+            </dl>
+            <p className="text-[11.5px] leading-relaxed text-[#A89B80]">
+              충전하기를 누르면 문자 충전 화면이 새 창으로 열려요. 충전한 뒤 이 화면으로 돌아오면 잔액이 다시 반영돼요.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <a
+                href={SMS_CHARGE_URL}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setCashShort(null)}
+                className="rounded-lg bg-[#B4472A] py-2.5 text-center text-[14px] font-bold text-white hover:bg-[#9c3d24]"
+              >
+                충전하기
+              </a>
+              <button
+                type="button"
+                onClick={() => setCashShort(null)}
+                className="rounded-lg border border-[#E8E0D0] py-2.5 text-[14px] font-semibold text-[#6B5D47] hover:bg-[#FBF7EB] dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        )}
+      </CrmModal>
     </div>
   );
 }
