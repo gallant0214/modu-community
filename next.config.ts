@@ -57,7 +57,20 @@ const securityHeaders = [
   { key: "X-DNS-Prefetch-Control", value: "off" },
 ];
 
+/**
+ * 제목·설명·canonical 을 <head> 안에 넣어 보낼 로봇 목록.
+ * Next.js 는 '자바스크립트를 실행하는 로봇'인 Googlebot 에게 메타데이터를 body 쪽으로 늦게 흘려보낸다.
+ * 그러면 원본 HTML 의 canonical 이 body 에 있어 구글이 무시할 수 있다
+ * (Search Console '사용자가 선택한 표준이 없는 중복 페이지' — 2026-12-05 애드센스 거절 점검).
+ * 그래서 Next 기본 목록(node_modules/next/dist/shared/lib/router/utils/html-bots.js)에 Googlebot 을 더한다.
+ * 🚨 이 값은 기본 목록을 '대체'하므로 기본 목록을 빼면 빙·네이버·애드센스 로봇이 거꾸로 body 로 받는다.
+ * 일반 사용자 화면에는 영향 없음.
+ */
+const HTML_LIMITED_BOTS =
+  /Googlebot|[\w-]+-Google|Google-[\w-]+|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight/i;
+
 const nextConfig: NextConfig = {
+  htmlLimitedBots: HTML_LIMITED_BOTS,
   images: {
     // Next.js <Image> 가 허용할 외부 이미지 호스트 화이트리스트.
     // Cloudinary 직접 URL은 대체로 optimizeCloudinaryUrl() 로 변환 후 그대로 쓰지만,
