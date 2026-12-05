@@ -60,7 +60,7 @@ export async function GET(request: Request) {
   let smsQ = supabase
     .from("crm_sms_logs")
     .select(
-      "id, receivers, receiver_cnt, msg, msg_type, title, testmode, result_code, result_msg, success_cnt, error_cnt, sent_by_uid, auto_trigger_key, created_at"
+      "id, receivers, receiver_cnt, msg, msg_type, title, testmode, result_code, result_msg, success_cnt, error_cnt, sent_by_uid, auto_trigger_key, created_at, scheduled_at, canceled_at"
     )
     .eq("center_id", ctx.centerId)
     .order("created_at", { ascending: false })
@@ -211,6 +211,11 @@ export async function GET(request: Request) {
     auto_trigger_key: string | null;
     auto_label: string | null;
     created_at: string;
+    /** 문자 기록 id — 예약 취소에 쓴다 (앱푸시는 null) */
+    sms_id: number | null;
+    /** 예약 문자면 예약 시각, 취소했으면 취소 시각 */
+    scheduled_at: string | null;
+    canceled_at: string | null;
   };
   const autoLabel = (key: string | null | undefined) =>
     key ? TRIGGER_BY_KEY[key]?.label ?? key : null;
@@ -245,6 +250,9 @@ export async function GET(request: Request) {
       auto_trigger_key: r.auto_trigger_key ?? null,
       auto_label: autoLabel(r.auto_trigger_key),
       created_at: r.created_at,
+      sms_id: r.id,
+      scheduled_at: r.scheduled_at ?? null,
+      canceled_at: r.canceled_at ?? null,
     };
   });
 
@@ -285,6 +293,9 @@ export async function GET(request: Request) {
       auto_trigger_key: pushTrigger,
       auto_label: autoLabel(pushTrigger),
       created_at: b.created_at,
+      sms_id: null,
+      scheduled_at: null,
+      canceled_at: null,
     };
   });
 

@@ -50,12 +50,15 @@ export async function solapiSend(opts: {
   msg: string;
   subject?: string;
   msgType?: "SMS" | "LMS";
+  /** 예약 발송 시각(ISO, 예: 2026-12-10T10:00:00+09:00). 없으면 즉시 */
+  scheduledDate?: string;
 }): Promise<SolapiSendResult> {
   const type = opts.msgType ?? inferMsgType(opts.msg);
   return solapiSendEach({
     items: opts.receivers.map((to) => ({ to, text: opts.msg })),
     subject: opts.subject,
     msgType: type,
+    scheduledDate: opts.scheduledDate,
   });
 }
 
@@ -67,6 +70,12 @@ export async function solapiSendEach(opts: {
   items: { to: string; text: string }[];
   subject?: string;
   msgType?: "SMS" | "LMS";
+  /**
+   * 예약 발송 시각(ISO). 솔라피가 그룹을 SCHEDULED 로 잡아 두었다가 그 시각에 보낸다.
+   * 2026-12-05 실측: 캐시는 예약할 때가 아니라 **발송 시각에** 빠진다 → 그때 잔액이 부족하면 실패.
+   * 취소 = solapiCancelSchedule(groupId).
+   */
+  scheduledDate?: string;
 }): Promise<SolapiSendResult> {
   const sender = normalizePhone(process.env.SOLAPI_SENDER ?? "");
   const messages = opts.items.map(({ to, text }) => {
@@ -83,7 +92,7 @@ export async function solapiSendEach(opts: {
   const res = await fetch(`${SOLAPI_BASE}/messages/v4/send-many/detail`, {
     method: "POST",
     headers: { Authorization: authHeader(), "Content-Type": "application/json" },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify({ messages, ...(opts.scheduledDate ? { scheduledDate: opts.scheduledDate } : {}) }),
   });
   const data = await res.json().catch(() => ({}));
 
@@ -106,9 +115,22 @@ export async function solapiSendEach(opts: {
     total,
     success,
     failed,
-    message: failed === 0 ? "발송 접수 완료" : firstErr || "일부 발송 실패",
+    message: failed === 0 ? (opts.scheduledDate ? "예약 접수 완료" : "발송 접수 완료") : firstErr || "일부 발송 실패",
     groupId: data?.groupInfo?.groupId,
   };
+}
+
+/** 예약 발송 취소 — 그룹 안 메시지가 모두 '실패(취소)' 처리되고 발송되지 않는다 */
+export async function solapiCancelSchedule(groupId: string): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch(`${SOLAPI_BASE}/messages/v4/groups/${encodeURIComponent(groupId)}/schedule`, {
+    method: "DELETE",
+    headers: { Authorization: authHeader() },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return { ok: false, message: (data?.errorMessage as string) || `예약 취소 실패(HTTP ${res.status})` };
+  }
+  return { ok: true, message: "예약 취소됨" };
 }
 
 export interface SolapiBalance {

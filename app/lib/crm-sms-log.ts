@@ -17,6 +17,8 @@ export async function logSmsSend(opts: {
   successCnt: number;
   errorCnt: number;
   groupId?: string | null;
+  /** 예약 발송이면 예약 시각(ISO) */
+  scheduledAt?: string | null;
 }) {
   const { receivers } = opts;
   await supabase.from("crm_sms_logs").insert({
@@ -35,5 +37,6 @@ export async function logSmsSend(opts: {
     error_cnt: opts.errorCnt,
     aligo_msg_id: opts.groupId ?? null,
     sent_by_uid: opts.uid,
+    scheduled_at: opts.scheduledAt ?? null,
   } as never);
 }

@@ -4761,6 +4761,9 @@ export type Database = {
           error_cnt: number | null
           aligo_msg_id: string | null
           auto_trigger_key: string | null
+          scheduled_at: string | null
+          canceled_at: string | null
+          canceled_by_uid: string | null
           sent_by_uid: string | null
           created_at: string
         }
@@ -4780,6 +4783,9 @@ export type Database = {
           error_cnt?: number | null
           aligo_msg_id?: string | null
           auto_trigger_key?: string | null
+          scheduled_at?: string | null
+          canceled_at?: string | null
+          canceled_by_uid?: string | null
           sent_by_uid?: string | null
           created_at?: string
         }
@@ -4799,6 +4805,9 @@ export type Database = {
           error_cnt?: number | null
           aligo_msg_id?: string | null
           auto_trigger_key?: string | null
+          scheduled_at?: string | null
+          canceled_at?: string | null
+          canceled_by_uid?: string | null
           sent_by_uid?: string | null
           created_at?: string
         }

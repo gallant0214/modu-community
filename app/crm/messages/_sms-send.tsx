@@ -59,6 +59,31 @@ interface Recipient {
 
 const TEST_PHONE_KEY = "crm.sms.testPhone";
 
+/** 예약 발송 — 서버와 같은 범위 (5분 이후 ~ 90일 이내) */
+const SCHEDULE_MIN_LEAD_MS = 5 * 60_000;
+const SCHEDULE_MAX_DAYS = 90;
+const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
+
+/** 한국 날짜 YYYY-MM-DD (오늘 + addDays) */
+function kstDate(addDays = 0): string {
+  return new Date(Date.now() + 9 * 3600_000 + addDays * 86400_000).toISOString().slice(0, 10);
+}
+/** 고른 날짜·시각(한국 시간) → 실제 시각 */
+function scheduleTime(date: string, hour: string, minute: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const d = new Date(`${date}T${hour.padStart(2, "0")}:${minute.padStart(2, "0")}:00+09:00`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+/** 12월 10일(수) 오전 10:00 */
+function scheduleLabel(d: Date): string {
+  const k = new Date(d.getTime() + 9 * 3600_000);
+  const h = k.getUTCHours();
+  const m = String(k.getUTCMinutes()).padStart(2, "0");
+  const ampm = h < 12 ? "오전" : "오후";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일(${WEEKDAY[k.getUTCDay()]}) ${ampm} ${h12}:${m}`;
+}
+
 const SEGMENTS: { key: string; label: string }[] = [
   { key: "active", label: "활성 회원 전체" },
   { key: "expiring", label: "만료 임박" },
@@ -130,6 +155,27 @@ export function SmsSendTab() {
     return list.length === 1 ? list[0] : "";
   }, [testPhone]);
   const [result, setResult] = useState<string>("");
+
+  // 즉시 전송 / 예약 전송 — 예약은 한국 시간 날짜 + 시·분(5분 단위)
+  const [sendMode, setSendMode] = useState<"now" | "schedule">("now");
+  const [schedDate, setSchedDate] = useState(() => kstDate(1));
+  const [schedHour, setSchedHour] = useState("10");
+  const [schedMinute, setSchedMinute] = useState("00");
+  const schedAt = useMemo(
+    () => (sendMode === "schedule" ? scheduleTime(schedDate, schedHour, schedMinute) : null),
+    [sendMode, schedDate, schedHour, schedMinute]
+  );
+  // 지금 시각 기준 판정은 버튼을 누를 때 다시 한다 — 여기선 날짜 범위만
+  const schedError =
+    sendMode !== "schedule"
+      ? ""
+      : !schedAt
+        ? "날짜와 시간을 골라 주세요."
+        : schedDate < kstDate(0)
+          ? "지난 날짜는 고를 수 없어요."
+          : schedDate > kstDate(SCHEDULE_MAX_DAYS)
+            ? `예약은 ${SCHEDULE_MAX_DAYS}일 이내로만 할 수 있어요.`
+            : "";
 
   // 회원 선택 수신자
   const [recipients, setRecipients] = useState<Recipient[]>([]);
@@ -276,14 +322,30 @@ export function SmsSendTab() {
       alert(smsLengthHint(sendText));
       return;
     }
+    // 예약 전송 — 테스트 발송은 언제나 즉시
+    const scheduled = !isTest && sendMode === "schedule" ? schedAt : null;
+    if (!isTest && sendMode === "schedule") {
+      if (!scheduled || schedError) {
+        alert(schedError || "예약 날짜와 시간을 골라 주세요.");
+        return;
+      }
+      if (scheduled.getTime() < Date.now() + SCHEDULE_MIN_LEAD_MS) {
+        alert("예약 시각은 지금부터 5분 이후로 골라 주세요.");
+        return;
+      }
+    }
     const typeLabel = msgType === "SMS" ? "SMS(단문)" : "LMS(장문)";
     const label = isTest
       ? `테스트 문자를 ${formatPhone(testNumber)} 로 1건 보냅니다.\n${typeLabel}${
           unitPrice != null ? ` · 요금 ${unitPrice.toLocaleString()}원` : ""
         }`
-      : `실제로 문자가 발송됩니다.\n${allNumbers.length}명에게 ${typeLabel} 발송(과금).${
-          estimatedCost != null ? `\n예상 지출 ${estimatedCost.toLocaleString()}원` : ""
-        }`;
+      : scheduled
+        ? `${scheduleLabel(scheduled)}에 예약 발송됩니다.\n${allNumbers.length}명에게 ${typeLabel} 발송(과금).${
+            estimatedCost != null ? `\n예상 지출 ${estimatedCost.toLocaleString()}원 (발송 시각에 캐시에서 빠져요)` : ""
+          }\n발송 시각 전까지 '전송 로그'에서 취소할 수 있어요.`
+        : `실제로 문자가 발송됩니다.\n${allNumbers.length}명에게 ${typeLabel} 발송(과금).${
+            estimatedCost != null ? `\n예상 지출 ${estimatedCost.toLocaleString()}원` : ""
+          }`;
     if (!window.confirm(`${label}\n\n계속할까요?`)) return;
 
     setSending(mode);
@@ -299,6 +361,7 @@ export function SmsSendTab() {
           title: msgType === "LMS" ? title || undefined : undefined,
           testmode: false,
           test_send: isTest,
+          scheduled_at: scheduled ? scheduled.toISOString() : undefined,
         }),
       });
       const data = await res.json();
@@ -308,9 +371,13 @@ export function SmsSendTab() {
         setResult(
           isTest
             ? `테스트 문자를 ${formatPhone(testNumber)} 로 보냈어요 · ${data.msg_type}`
-            : `발송 완료 · ${data.msg_type} · 성공 ${data.success_cnt}건${
-                data.error_cnt ? ` · 실패 ${data.error_cnt}건` : ""
-              }`
+            : scheduled
+              ? `예약 완료 · ${scheduleLabel(scheduled)} 발송 · ${data.msg_type} ${data.success_cnt}건${
+                  data.error_cnt ? ` · 접수 실패 ${data.error_cnt}건` : ""
+                } (전송 로그에서 취소 가능)`
+              : `발송 완료 · ${data.msg_type} · 성공 ${data.success_cnt}건${
+                  data.error_cnt ? ` · 실패 ${data.error_cnt}건` : ""
+                }`
         );
         if (!isTest) {
           setNumbersRaw("");
@@ -594,13 +661,100 @@ export function SmsSendTab() {
 
           <div className="rounded-xl border border-[#E8E0D0] bg-[#FEFCF7] p-4 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="space-y-2">
+          {/* 즉시 전송 / 예약 전송 */}
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#F0EAD9] p-1 dark:bg-zinc-800" role="radiogroup" aria-label="전송 시점">
+            {(
+              [
+                ["now", "즉시 전송"],
+                ["schedule", "예약 전송"],
+              ] as const
+            ).map(([v, label]) => (
+              <button
+                key={v}
+                type="button"
+                role="radio"
+                aria-checked={sendMode === v}
+                onClick={() => setSendMode(v)}
+                className={`rounded-md py-2 text-[13px] font-bold ${
+                  sendMode === v
+                    ? "bg-white text-[#2A251D] shadow-sm dark:bg-zinc-950 dark:text-zinc-100"
+                    : "text-[#8C8270] hover:text-[#3A342A] dark:text-zinc-400"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {sendMode === "schedule" && (
+            <div className="space-y-2 rounded-lg border border-[#E8E0D0] bg-white p-3 dark:border-zinc-700 dark:bg-zinc-950">
+              <label className="block text-[12.5px] font-semibold text-[#3A342A] dark:text-zinc-200">
+                날짜
+                <input
+                  type="date"
+                  value={schedDate}
+                  min={kstDate(0)}
+                  max={kstDate(SCHEDULE_MAX_DAYS)}
+                  onChange={(e) => setSchedDate(e.target.value)}
+                  className={`${inputCls} mt-1`}
+                />
+              </label>
+              <div>
+                <div className="mb-1 text-[12.5px] font-semibold text-[#3A342A] dark:text-zinc-200">시간</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={schedHour}
+                    onChange={(e) => setSchedHour(e.target.value)}
+                    aria-label="시"
+                    className={inputCls}
+                  >
+                    {Array.from({ length: 24 }, (_, h) => (
+                      <option key={h} value={String(h)}>
+                        {h < 12 ? "오전" : "오후"} {h % 12 === 0 ? 12 : h % 12}시
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={schedMinute}
+                    onChange={(e) => setSchedMinute(e.target.value)}
+                    aria-label="분"
+                    className={inputCls}
+                  >
+                    {Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0")).map((m) => (
+                      <option key={m} value={m}>
+                        {m}분
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {schedError ? (
+                <p className="text-[11.5px] text-red-600 dark:text-red-400">{schedError}</p>
+              ) : (
+                schedAt && (
+                  <p className="text-[12px] font-semibold text-sky-700 dark:text-sky-300">
+                    {scheduleLabel(schedAt)}에 발송돼요
+                  </p>
+                )
+              )}
+              <p className="text-[11px] leading-relaxed text-[#A89B80]">
+                요금은 발송 시각에 캐시에서 빠져요. 그때 잔액이 부족하면 발송되지 않으니 미리 충전해 두세요. 예약은 &lsquo;전송
+                로그&rsquo;에서 발송 전까지 취소할 수 있어요.
+              </p>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => send("real")}
-            disabled={sending !== null || !canSubmit || notEnoughCash}
-            className="w-full px-5 py-3 rounded-lg bg-[#B4472A] text-[14px] font-bold text-white hover:bg-[#9c3d24] disabled:opacity-45"
+            disabled={sending !== null || !canSubmit || notEnoughCash || (sendMode === "schedule" && !!schedError)}
+            className={`w-full px-5 py-3 rounded-lg text-[14px] font-bold text-white disabled:opacity-45 ${
+              sendMode === "schedule" ? "bg-sky-700 hover:bg-sky-800" : "bg-[#B4472A] hover:bg-[#9c3d24]"
+            }`}
           >
-            {sending === "real" ? "발송 중..." : `실제 발송${allNumbers.length ? ` (${allNumbers.length}명)` : ""}`}
+            {sending === "real"
+              ? sendMode === "schedule"
+                ? "예약 중..."
+                : "발송 중..."
+              : `${sendMode === "schedule" ? "예약 발송" : "실제 발송"}${allNumbers.length ? ` (${allNumbers.length}명)` : ""}`}
           </button>
           <div className="border-t border-[#E8E0D0] pt-3 dark:border-zinc-800">
             <label className="mb-1 block text-[12.5px] font-semibold text-[#3A342A] dark:text-zinc-200">
@@ -641,7 +795,7 @@ export function SmsSendTab() {
           </div>
         )}
         <p className="mt-3 text-[11.5px] leading-relaxed text-[#A89B80]">
-          실제 발송은 1번에서 선택한 회원과 2번에 직접 입력한 번호로 바로 나가요. 테스트 발송은 위에 적은 번호 한 곳에만 같은 내용을 보내요(1건 요금 부과).
+          실제 발송은 1번에서 선택한 회원과 2번에 직접 입력한 번호로 나가요(즉시 전송은 바로, 예약 전송은 고른 시각에). 테스트 발송은 위에 적은 번호 한 곳에만 같은 내용을 바로 보내요(1건 요금 부과).
         </p>
       </div>
         </aside>
