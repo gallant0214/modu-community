@@ -4,6 +4,12 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { exercises, categories, referenceCategoriesSet } from "@/app/lib/data/practical";
 import { practicalSports, type PracticalSport } from "@/app/lib/data/practical_sports";
+import {
+  certTabsOf,
+  practicalItemCount,
+  practicalSearchText,
+  resolvePracticalSport,
+} from "@/app/lib/data/practical-utils";
 import { oralSports, type OralSport } from "@/app/lib/data/oral";
 
 type MainTab = "practical" | "oral";
@@ -72,6 +78,8 @@ export function PracticalView() {
   const [tab, setTab] = useState<MainTab>("practical");
   const [selectedSport, setSelectedSport] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState("전체");
+  // 실기 종목 상세에서 보고 있는 자격 탭 (생활2급·전문2급·장애인2급 …). null = 첫 탭
+  const [selectedCert, setSelectedCert] = useState<string | null>(null);
   const [openItem, setOpenItem] = useState<string | null>(null);
   const [openQuestionId, setOpenQuestionId] = useState<number | null>(null);
   const [restored, setRestored] = useState(false);
@@ -84,6 +92,7 @@ export function PracticalView() {
 
   const resetToList = useCallback(() => {
     setSelectedSport(null);
+    setSelectedCert(null);
     setOpenItem(null);
     setOpenQuestionId(null);
     try { sessionStorage.removeItem(PRACTICAL_STATE_KEY); } catch {}
@@ -93,7 +102,15 @@ export function PracticalView() {
   useEffect(() => {
     try {
       const p = localStorage.getItem(BOOKMARK_KEY_PRACTICAL);
-      if (p) setPracticalBookmarks(new Set(JSON.parse(p)));
+      if (p) {
+        // 예전에 저장된 즐겨찾기(골프 1급 = golf_1 등)를 지금의 종목으로 이어 준다
+        const saved: string[] = JSON.parse(p);
+        const current = [...new Set(saved.map((id) => resolvePracticalSport(id)?.sport.id ?? id))];
+        setPracticalBookmarks(new Set(current));
+        if (current.join("|") !== saved.join("|")) {
+          localStorage.setItem(BOOKMARK_KEY_PRACTICAL, JSON.stringify(current));
+        }
+      }
       const o = localStorage.getItem(BOOKMARK_KEY_ORAL);
       if (o) setOralBookmarks(new Set(JSON.parse(o)));
     } catch {}
@@ -124,10 +141,27 @@ export function PracticalView() {
       const qTab = sp.get("tab");
       const qSport = sp.get("sport");
       const qCategory = sp.get("category");
+      const qCert = sp.get("cert");
+      // 예전 실기·구술 전용 사이트의 주소(…/#golf)로 들어온 경우
+      const legacyHash = decodeURIComponent(window.location.hash.replace(/^#/, "").split("?")[0]);
       if (qSport) {
         if (qTab === "practical" || qTab === "oral") setTab(qTab);
-        setSelectedSport(qSport);
+        if (qTab === "oral") {
+          setSelectedSport(qSport);
+        } else {
+          // 급수·장애인이 별도 종목이던 시절의 공유 링크도 지금 종목의 해당 자격 탭으로 연다
+          const resolved = resolvePracticalSport(qSport);
+          setSelectedSport(resolved ? resolved.sport.id : qSport);
+          setSelectedCert(qCert || resolved?.cert || null);
+        }
         if (qCategory) setSelectedCategory(qCategory);
+      } else if (legacyHash === "bodybuilding" || resolvePracticalSport(legacyHash)) {
+        const resolved = resolvePracticalSport(legacyHash);
+        setSelectedSport(resolved ? resolved.sport.id : legacyHash);
+        setSelectedCert(resolved?.cert ?? null);
+      } else if (legacyHash && oralSports.some((s) => s.id === legacyHash)) {
+        setTab("oral");
+        setSelectedSport(legacyHash);
       } else {
         const raw = sessionStorage.getItem(PRACTICAL_STATE_KEY);
         if (raw) {
@@ -135,6 +169,7 @@ export function PracticalView() {
           if (saved.tab) setTab(saved.tab);
           if (saved.selectedSport) setSelectedSport(saved.selectedSport);
           if (saved.selectedCategory) setSelectedCategory(saved.selectedCategory);
+          if (saved.selectedCert) setSelectedCert(saved.selectedCert);
         }
       }
     } catch {}
@@ -148,13 +183,13 @@ export function PracticalView() {
       if (selectedSport) {
         sessionStorage.setItem(
           PRACTICAL_STATE_KEY,
-          JSON.stringify({ tab, selectedSport, selectedCategory }),
+          JSON.stringify({ tab, selectedSport, selectedCategory, selectedCert }),
         );
       } else {
         sessionStorage.removeItem(PRACTICAL_STATE_KEY);
       }
     } catch {}
-  }, [restored, tab, selectedSport, selectedCategory]);
+  }, [restored, tab, selectedSport, selectedCategory, selectedCert]);
 
   // 브라우저 뒤로가기 처리 (in-page 네비게이션)
   useEffect(() => {
@@ -179,7 +214,12 @@ export function PracticalView() {
   }
   if (tab === "practical" && selectedSport) {
     const sport = practicalSports.find((s) => s.id === selectedSport);
-    if (sport) return <SportPracticalView sport={sport} openItem={openItem} setOpenItem={setOpenItem} onBack={resetToList} />;
+    if (sport) {
+      return (
+        <SportPracticalView sport={sport} cert={selectedCert} setCert={setSelectedCert}
+          openItem={openItem} setOpenItem={setOpenItem} onBack={resetToList} />
+      );
+    }
   }
 
   // ===== 구술 종목 상세 =====
@@ -251,7 +291,7 @@ export function PracticalView() {
               const bookmarkedSports = [
                 ...(practicalBookmarks.has("bodybuilding") ? [{ id: "bodybuilding", name: "보디빌딩", sub: `${exercises.length}개 동작` }] : []),
                 ...practicalSports.filter((s) => practicalBookmarks.has(s.id)).map((s) => ({
-                  id: s.id, name: s.name, sub: `${s.sections.reduce((a, sec) => a + sec.items.length, 0)}개 평가항목`,
+                  id: s.id, name: s.name, sub: `${practicalItemCount(s)}개 평가항목`,
                 })),
               ];
               if (bookmarkedSports.length === 0) return null;
@@ -297,7 +337,7 @@ export function PracticalView() {
             <p className="text-xs font-bold text-[#8E8375] dark:text-zinc-500 mb-2">종목 선택</p>
             <div className="flex flex-col gap-2">
               {[...practicalSports]
-                .filter((s) => !searchQuery.trim() || s.name.toLowerCase().includes(searchQuery.trim().toLowerCase()))
+                .filter((s) => !searchQuery.trim() || practicalSearchText(s).includes(searchQuery.trim().toLowerCase()))
                 .sort((a, b) => {
                   const da = a.name.includes("[장애인]");
                   const db = b.name.includes("[장애인]");
@@ -306,10 +346,18 @@ export function PracticalView() {
                 })
                 .map((sport) => (
                 <SportButton key={sport.id} name={sport.name}
-                  sub={`${sport.sections.reduce((a, s) => a + s.items.length, 0)}개 평가항목`}
+                  sub={`${practicalItemCount(sport)}개 평가항목`}
                   bookmarked={practicalBookmarks.has(sport.id)}
                   onToggleBookmark={() => toggleBookmark(sport.id, "practical")}
-                  onClick={() => setSelectedSport(sport.id)} />
+                  onClick={() => {
+                    // "장애인"처럼 자격명으로 찾아 들어온 경우 그 자격 탭부터 보여준다
+                    const q = searchQuery.trim().toLowerCase();
+                    const byCert = q && !sport.name.toLowerCase().includes(q)
+                      ? certTabsOf(sport).find((t) => t.cert.toLowerCase().includes(q))
+                      : undefined;
+                    setSelectedCert(byCert ? byCert.cert : null);
+                    setSelectedSport(sport.id);
+                  }} />
               ))}
             </div>
           </div>
@@ -489,10 +537,23 @@ function BodybuildingView({ category, setCategory, onBack }: { category: string;
 // ==========================================
 // 일반 종목 실기 상세 뷰
 // ==========================================
-function SportPracticalView({ sport, openItem, setOpenItem, onBack }: {
-  sport: PracticalSport; openItem: string | null; setOpenItem: (v: string | null) => void; onBack: () => void;
+function SportPracticalView({ sport, cert, setCert, openItem, setOpenItem, onBack }: {
+  sport: PracticalSport; cert: string | null; setCert: (v: string | null) => void;
+  openItem: string | null; setOpenItem: (v: string | null) => void; onBack: () => void;
 }) {
-  const shareUrl = `https://moducm.com/practical?tab=practical&sport=${encodeURIComponent(sport.id)}`;
+  // 자격별 탭 — 같은 종목이라도 자격(생활·전문·유소년·노인·장애인)마다 평가기준이 다르다
+  const certTabs = certTabsOf(sport);
+  const activeTab = certTabs.find((t) => t.cert === cert) ?? certTabs[0];
+  const sections = activeTab ? activeTab.sections : (sport.sections ?? []);
+  // 링크로 바로 들어온 자격 탭이 가로 스크롤 밖에 있으면 보이는 위치로 옮긴다
+  const activeTabRef = useRef<HTMLButtonElement>(null);
+  const activeCert = activeTab?.cert;
+  useEffect(() => {
+    activeTabRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeCert]);
+  const shareUrl =
+    `https://moducm.com/practical?tab=practical&sport=${encodeURIComponent(sport.id)}` +
+    (certTabs.length > 1 && activeTab ? `&cert=${encodeURIComponent(activeTab.cert)}` : "");
   return (
     <div className={pageShell}>
       <div className="mx-auto max-w-2xl">
@@ -501,8 +562,24 @@ function SportPracticalView({ sport, openItem, setOpenItem, onBack }: {
           onBack={onBack}
           share={{ text: `${sport.name} 실기 정리 — 모두의 지도사`, url: shareUrl }}
         />
+        {/* 자격 탭 (자격이 2개 이상일 때만) */}
+        {certTabs.length > 1 && (
+          <div className="sticky top-[calc(3.5rem+53px)] z-20 px-4 py-2.5 border-b border-[#E8E0D0] dark:border-zinc-800 bg-[#F8F4EC] dark:bg-zinc-950">
+            <div className="flex gap-2 overflow-x-auto category-scroll" style={{ WebkitOverflowScrolling: "touch" }}>
+              {certTabs.map((t) => (
+                <button key={t.cert} onClick={() => { setCert(t.cert); setOpenItem(null); }}
+                  ref={t.cert === activeTab?.cert ? activeTabRef : undefined}
+                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
+                    t.cert === activeTab?.cert ? accentBg : "bg-[#F5F0E5] dark:bg-zinc-800 text-[#6B5D47] dark:text-zinc-400"
+                  }`}>
+                  {t.cert}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="px-4 pt-4 pb-6 space-y-5">
-          {sport.sections.map((section, sIdx) => (
+          {sections.map((section, sIdx) => (
             <div key={sIdx}>
               <div className="flex items-center gap-2 mb-2">
                 <span className="text-xs font-bold text-[#5A4F43] dark:text-zinc-300">{section.title}</span>
@@ -538,7 +615,7 @@ function SportPracticalView({ sport, openItem, setOpenItem, onBack }: {
                             {item.deduction && (
                               <div className="flex items-start gap-1.5">
                                 <span className="text-[10px] font-bold text-red-500 bg-red-50 dark:bg-red-950 px-1.5 py-0.5 rounded shrink-0">감점</span>
-                                <p className="text-xs text-red-500 leading-relaxed">{item.deduction}</p>
+                                <p className="text-xs text-red-500 leading-relaxed whitespace-pre-line">{item.deduction}</p>
                               </div>
                             )}
                           </div>
