@@ -68,8 +68,23 @@ export default function CrmContractsPage() {
   /** QR 신규 회원 가입 계약서 지정 토글 — 낙관적 반영 후 PATCH, 실패 시 롤백 */
   const toggleSignup = async (c: Contract) => {
     const next = !c.signup_enabled;
+    // 신규 회원 가입 계약서는 1개만 — 다른 양식이 켜져 있으면 그쪽은 꺼진다고 먼저 알린다
+    const current = next ? list.find((x) => x.id !== c.id && x.signup_enabled) : undefined;
+    if (
+      current &&
+      !window.confirm(
+        `신규 회원 가입 계약서를 바꿀까요?\n\n지금: ${current.title}\n변경: ${c.title}\n\n가입 링크로 가입하는 회원은 이제 '${c.title}'에 서명하게 됩니다.`
+      )
+    ) {
+      return;
+    }
+    const before = list;
     setSignupBusy(c.id);
-    setList((prev) => prev.map((x) => (x.id === c.id ? { ...x, signup_enabled: next } : x)));
+    setList((prev) =>
+      prev.map((x) =>
+        x.id === c.id ? { ...x, signup_enabled: next } : next ? { ...x, signup_enabled: false } : x
+      )
+    );
     try {
       const token = await getIdToken();
       const res = await fetch(`/api/crm/contracts/${c.id}`, {
@@ -79,7 +94,7 @@ export default function CrmContractsPage() {
       });
       if (!res.ok) throw new Error();
     } catch {
-      setList((prev) => prev.map((x) => (x.id === c.id ? { ...x, signup_enabled: !next } : x)));
+      setList(before);
       window.alert("설정을 바꾸지 못했어요. 권한을 확인해 주세요.");
     } finally {
       setSignupBusy(null);
@@ -270,7 +285,7 @@ export default function CrmContractsPage() {
                   </div>
                 </button>
                 {/* QR 신규 회원 가입 계약서 지정 — 켜면 가입 플로우의 서명 단계에 이 양식이 뜬다.
-                    한 센터에 여러 개 켜면 가장 최근 생성 양식이 사용됨. */}
+                    센터당 1개만 — 켜면 다른 양식은 자동으로 꺼진다(서버도 같은 규칙). */}
                 <button
                   type="button"
                   role="switch"
@@ -283,7 +298,7 @@ export default function CrmContractsPage() {
                   title={
                     c.signup_enabled
                       ? "QR 신규 회원 가입 때 이 계약서로 서명받아요. 누르면 해제합니다."
-                      : "QR 신규 회원 가입 서명 단계에 쓸 계약서로 지정합니다."
+                      : "QR 신규 회원 가입 서명 단계에 쓸 계약서로 지정합니다. 한 개만 켤 수 있어요."
                   }
                   className="mx-3 mb-3 px-3 py-2 rounded-xl border border-[#EFE7D5] dark:border-zinc-800 bg-[#FBF7EB]/60 dark:bg-zinc-950/40 flex items-center justify-between gap-2 disabled:opacity-50"
                 >

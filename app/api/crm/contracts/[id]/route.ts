@@ -127,6 +127,16 @@ export async function PATCH(
   if (error) {
     return NextResponse.json({ error: "수정 실패", detail: errDetail(error) }, { status: 500 });
   }
+  // 🚨 신규 회원 가입 계약서는 센터당 1개만. 가입 화면은 양식 하나만 보여 주므로,
+  //    둘이 켜져 있으면 직원이 모르는 사이 엉뚱한 계약서로 서명받게 된다(2026-12 사고).
+  if (patch.signup_enabled === true) {
+    await supabase
+      .from("crm_contract_templates")
+      .update({ signup_enabled: false } as never)
+      .eq("center_id", ctx.centerId)
+      .eq("signup_enabled", true)
+      .neq("id", contractId);
+  }
   return NextResponse.json({ ok: true });
 }
 

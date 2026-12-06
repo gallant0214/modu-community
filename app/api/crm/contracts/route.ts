@@ -149,6 +149,15 @@ export async function POST(request: Request) {
   if (error || !data) {
     return NextResponse.json({ error: "작성 실패", detail: errDetail(error) }, { status: 500 });
   }
+  // 신규 회원 가입 계약서는 센터당 1개만 — 새 양식을 켠 채로 만들면 기존 지정은 끈다
+  if (body.signup_enabled) {
+    await supabase
+      .from("crm_contract_templates")
+      .update({ signup_enabled: false } as never)
+      .eq("center_id", ctx.centerId)
+      .eq("signup_enabled", true)
+      .neq("id", data.id);
+  }
 
   await supabase.from("crm_audit_logs").insert({
     center_id: ctx.centerId,
