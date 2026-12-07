@@ -72,6 +72,7 @@ interface MemberSearchHit {
   phone: string | null;
   birth: string | null;
   gender: string | null;
+  address?: string | null;
   face_image_thumb?: string | null;
 }
 
@@ -416,6 +417,7 @@ function ConsultationFormInner({
       setPhone("");
       setBirth("");
       setGender("");
+      setAddressDong("");
     }
     setMemberQuery("");
     setMemberHits([]);
@@ -453,6 +455,8 @@ function ConsultationFormInner({
     if (m.phone) setPhone(m.phone);
     if (m.birth) setBirth(formatBirthInput(m.birth));
     if (m.gender) setGender(m.gender);
+    // 회원 정보에 적힌 주소도 함께 채운다(없으면 직접 입력한 값을 그대로 둔다)
+    if (m.address?.trim()) setAddressDong(m.address.trim());
     setMemberQuery("");
     setMemberHits([]);
     setShowMemberPanel(false);
