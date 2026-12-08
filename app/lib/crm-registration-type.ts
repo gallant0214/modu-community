@@ -3,6 +3,7 @@ import {
   isFreeServiceMembership,
   isFreeServicePass,
   isPaidRenewalMembership,
+  countRegistrationDays,
 } from "@/app/lib/crm-registration-rules";
 
 /** 센터 상품 중 0원 회원권 이름 — 무료 서비스 판정용 (지운 상품도 과거 발급분이 있어 포함) */
@@ -58,8 +59,10 @@ export async function shopRegistrationType(
  * 회원의 신규/재등록 구분(`crm_members.registration_type`) 자동 갱신.
  *
  * 기준(사용자 정의): **이용권(회원권) + 수강권의 '등록 횟수'** 로 판정한다.
- *   - 같은 결제로 함께 산 건(묶음·장바구니, created_at ±3초)은 **한 번의 등록**으로 본다.
- *     예) 첫 등록 때 수강권+회원권 묶음 → 신규 / 회원권+운동복+락커 → 신규
+ *   - **같은 날(구매일) 산 건은 한 번의 등록**으로 본다 (2026-12-08 — 이전 ±3초 기준은
+ *     PT 결제 1분 뒤 회원권을 따로 발급하면 재등록이 됐다. 박지수 사례).
+ *     예) 첫 등록 때 수강권+회원권 묶음 → 신규 / PT 발급 후 회원권 따로 발급(같은 날) → 신규
+ *   - 환불·삭제된 건은 세지 않는다 (환불 후 다시 발급해도 신규 유지).
  *   - 그 뒤에 회원권이든 수강권이든 **따로 한 번 더 사면 재등록**.
  *     예) 수강권만 있다가 수강권 재구매 → 재등록 / 수강권 뒤 회원권 구매 → 재등록
  *   - 락커·운동복 등 대여권은 몇 건을 사도 판정에 넣지 않는다.
@@ -87,18 +90,17 @@ export async function syncRegistrationType(centerId: number, memberId: number): 
     const cur = (member as { registration_type?: string | null } | null)?.registration_type ?? null;
     if ((cur ?? "").trim() === "재등록") return; // 이미 재등록이면 건드릴 것 없음
 
-    // 회원권 + 수강권의 발급 시각을 모아 '등록 횟수' 를 센다 (무료 서비스 제외).
-    // 같은 결제(묶음·장바구니)는 시각이 거의 같으므로 3초 이내면 한 번으로 묶는다.
+    // 회원권 + 수강권의 구매일을 모아 '등록 횟수(날 수)' 를 센다 (무료 서비스·환불 제외).
     const [{ data: ms }, { data: ps }, freeNames] = await Promise.all([
       supabase
         .from("crm_memberships")
-        .select("plan_name, price_won, status, created_at")
+        .select("plan_name, price_won, status, purchased_at, created_at")
         .eq("center_id", centerId)
         .eq("member_id", memberId)
         .neq("status", "deleted"),
       supabase
         .from("crm_passes")
-        .select("issue_type, lesson_kind, price_won, created_at")
+        .select("issue_type, lesson_kind, price_won, status, issued_at, created_at")
         .eq("center_id", centerId)
         .eq("member_id", memberId)
         .neq("status", "deleted"),
@@ -108,12 +110,15 @@ export async function syncRegistrationType(centerId: number, memberId: number): 
       plan_name: string | null;
       price_won: number | null;
       status: string | null;
+      purchased_at: string | null;
       created_at: string;
     }[];
     const passes = (ps ?? []) as {
       issue_type: string | null;
       lesson_kind: string | null;
       price_won: number | null;
+      status: string | null;
+      issued_at: string | null;
       created_at: string;
     }[];
 
@@ -129,21 +134,17 @@ export async function syncRegistrationType(centerId: number, memberId: number): 
       return;
     }
 
-    const times = [
-      ...memberships.filter((r) => !isFreeServiceMembership(r.plan_name, r.price_won, freeNames)),
-      ...passes.filter((r) => !isFreeServicePass(r.issue_type, r.lesson_kind, r.price_won)),
-    ]
-      .map((r) => Date.parse(r.created_at))
-      .filter((t) => Number.isFinite(t))
-      .sort((a, b) => a - b);
-    if (times.length <= 1) return;
-
-    const BUNDLE_WINDOW_MS = 3000; // 결제 삭제·묶음 판정과 같은 기준
-    let events = 1;
-    for (let i = 1; i < times.length; i++) {
-      if (times[i] - times[i - 1] > BUNDLE_WINDOW_MS) events += 1;
-    }
-    if (events <= 1) return;
+    // 같은 날(KST) 산 건은 한 번의 등록, 환불·삭제 건은 제외 → 날 수가 2 이상이면 재등록
+    const kstYmd = (iso: string) => new Date(Date.parse(iso) + 9 * 3600 * 1000).toISOString().slice(0, 10);
+    const days = countRegistrationDays([
+      ...memberships
+        .filter((r) => !isFreeServiceMembership(r.plan_name, r.price_won, freeNames))
+        .map((r) => ({ ymd: r.purchased_at ?? kstYmd(r.created_at), status: r.status })),
+      ...passes
+        .filter((r) => !isFreeServicePass(r.issue_type, r.lesson_kind, r.price_won))
+        .map((r) => ({ ymd: r.issued_at ?? kstYmd(r.created_at), status: r.status })),
+    ]);
+    if (days <= 1) return;
 
     await markRenewal();
   } catch (e) {

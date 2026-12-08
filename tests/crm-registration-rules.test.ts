@@ -4,6 +4,7 @@ import {
   isFreeServicePass,
   isPaidRenewalMembership,
   isRenewalPlanName,
+  countRegistrationDays,
 } from "@/app/lib/crm-registration-rules";
 
 const FREE = new Set(["지인소개 이벤트 (신규회원)", "신규 리뷰작성 (1주)"]);
@@ -55,5 +56,26 @@ describe("재등록 상품", () => {
     expect(isPaidRenewalMembership({ plan_name: "3개월(재등록)", price_won: 0, status: "expired" })).toBe(true);
     expect(isPaidRenewalMembership({ plan_name: "재등록 리뷰작성 10일", price_won: 0, status: "valid" })).toBe(false);
     expect(isPaidRenewalMembership({ plan_name: "3개월(재등록)", price_won: 165000, status: "refunded" })).toBe(false);
+  });
+});
+
+describe("countRegistrationDays", () => {
+  it("같은 날 따로 발급해도 한 번 (박지수: PT 21:15 → 회원권 21:16)", () => {
+    expect(countRegistrationDays([{ ymd: "2026-12-07" }, { ymd: "2026-12-07" }])).toBe(1);
+  });
+  it("다른 날 또 사면 두 번 = 재등록", () => {
+    expect(countRegistrationDays([{ ymd: "2026-10-01" }, { ymd: "2026-12-07" }])).toBe(2);
+  });
+  it("환불·삭제 건은 세지 않는다 (환불 후 재발급 = 신규 유지)", () => {
+    expect(
+      countRegistrationDays([
+        { ymd: "2026-09-05", status: "refunded" },
+        { ymd: "2026-09-06", status: "valid" },
+        { ymd: "2026-09-07", status: "deleted" },
+      ])
+    ).toBe(1);
+  });
+  it("날짜 없는 행은 무시", () => {
+    expect(countRegistrationDays([{ ymd: null }, { ymd: "2026-12-07T21:15:00" }])).toBe(1);
   });
 });

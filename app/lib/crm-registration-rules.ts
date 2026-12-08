@@ -37,6 +37,26 @@ export function isFreeServicePass(
   return (priceWon ?? 0) <= 0 && FREE_PASS_RE.test(lessonKind ?? "");
 }
 
+/**
+ * 등록 횟수 = 유료 회원권·수강권을 산 **날(KST) 수**.
+ * 같은 날 산 건은 한 번의 등록이다 — 첫 방문에 PT 결제 후 회원권·락커를 따로 발급해도 신규
+ * (2026-12-08 박지수: PT 21:15 → 회원권 21:16 따로 발급이 2회로 세어져 재등록이 됐다.
+ *  매출 신규/재등록 분류·대시보드는 이미 '첫 구매일' 기준이라 회원 표시만 어긋나 있었다).
+ * 환불·삭제된 건은 등록이 아니다(환불 후 다시 발급한 회원이 재등록으로 바뀌던 문제).
+ * @param rows ymd = 구매일(purchased_at / issued_at, 없으면 발급 시각의 KST 날짜)
+ */
+export function countRegistrationDays(
+  rows: { ymd: string | null | undefined; status?: string | null }[]
+): number {
+  const days = new Set<string>();
+  for (const r of rows) {
+    if (r.status === "refunded" || r.status === "deleted") continue;
+    const d = (r.ymd ?? "").slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) days.add(d);
+  }
+  return days.size;
+}
+
 /** 이름에 '재등록'이 붙은 상품인가 (무료 여부는 따로 본다 — '재등록 리뷰작성 10일'은 무료) */
 export function isRenewalPlanName(planName: string | null | undefined): boolean {
   return RENEWAL_PLAN_RE.test(planName ?? "");
