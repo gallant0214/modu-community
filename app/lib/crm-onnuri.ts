@@ -567,7 +567,7 @@ export interface PendingOnnuriItem {
   state: "waiting" | "claimed";
   startedAt: string | null;
   claimedAt: string | null;
-  /** 10분이 지나 직원 확인이 필요한 건 — 배너·알림 대상 */
+  /** 10분이 지나 직원 확인이 필요한 건 — 빨간 배너. 아니면 '결제 요청' 진행 중(파란 배너) */
   overdue: boolean;
   /** 같은 금액의 아직 안 쓴 공기계 알림 (승인할 때 고를 후보) */
   candidates: { id: number; amountWon: number | null; postedAt: string; text: string }[];
@@ -576,9 +576,11 @@ export interface PendingOnnuriItem {
 /**
  * 직원이 확인해야 할 온누리 주문.
  *  · claimed : 회원이 '결제했어요'를 눌렀는데 아직 못 맞춘 주문 (임시 입장 중)
- *  · waiting : 온누리를 고르기만 했는데, 같은 금액 알림이 이미 와 있는 주문
- *             (결제는 하고 '결제했어요'를 안 누르고 나간 경우)
- * overdue 는 10분이 지난 건 — 배너는 이것만 센다(정상 자동 대조가 끝나기 전에 깜빡이지 않게).
+ *  · waiting : 회원이 온누리 결제를 시작한 주문 (아직 '결제했어요' 전)
+ *             — 같은 금액 알림이 이미 와 있으면 결제하고 버튼만 안 누른 경우
+ * 🚨 2026-12-08 사용자 요청: 결제 요청이 CRM 에 **바로** 보이게 — 시작한 순간부터 목록에 올린다.
+ *    overdue(10분 지남, 빨간 배너)는 그대로. 결제 흔적 없이 시작만 한 주문은 overdue 가 되지 않는다
+ *    (그냥 떠난 회원 — 60분 뒤 결제 시간 초과로 정리됨).
  */
 export async function listPendingOnnuri(centerId: number): Promise<PendingOnnuriItem[]> {
   const { data } = await supabase
@@ -603,9 +605,8 @@ export async function listPendingOnnuri(centerId: number): Promise<PendingOnnuri
   for (const o of orders) {
     const candidates = await candidateNotis(o);
     const refTime = new Date(o.onnuri_claimed_at ?? o.onnuri_started_at ?? o.created_at).getTime();
-    const old = refTime <= cutoff;
-    // 고르기만 하고 결제 흔적도 없는 주문은 목록에 안 올린다 (그냥 떠난 회원 — 시간이 지나면 정리됨)
-    if (o.onnuri_state === "waiting" && candidates.length === 0) continue;
+    const justStarted = o.onnuri_state === "waiting" && candidates.length === 0;
+    const old = refTime <= cutoff && !justStarted;
     const m = memMap.get(o.member_id);
     out.push({
       orderId: o.id,

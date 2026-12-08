@@ -8,7 +8,9 @@ import { formatPhone } from "./crm-labels";
 /**
  * '미수 · 온누리 결제 확인 요망' 배너 — 대시보드·회원관리·출석현황 맨 위.
  *
- * 회원이 모바일 온누리로 결제했다고 했는데 10분 안에 공기계 알림과 못 맞춘 주문이 있으면 뜬다.
+ * 회원이 모바일 온누리로 결제했다고 했는데 10분 안에 공기계 알림과 못 맞춘 주문이 있으면 뜬다(빨강).
+ * 2026-12-08: 회원이 온누리 결제를 시작한 순간부터 파란 '결제 요청' 배너로 바로 보인다.
+ *   자동 확인되면 사라지고, 10분이 지나도 안 맞으면 빨간 배너로 넘어간다.
  * 🚨 승인하거나 거절할 때까지 **계속 떠 있다** (닫기 버튼 없음 — 사장님 요청).
  * 권한(sales.onnuri_confirm)이 없는 직원에게는 서버가 빈 목록을 줘서 보이지 않는다.
  */
@@ -28,6 +30,7 @@ interface Item {
   state: "waiting" | "claimed";
   startedAt: string | null;
   claimedAt: string | null;
+  overdue: boolean;
   candidates: Candidate[];
 }
 
@@ -57,6 +60,12 @@ function cancelLabel(c: CancelItem): string {
   return `${won} (연결할 온라인 결제 없음)`;
 }
 
+/** 파란 '결제 요청' 배너 한 줄 상태 */
+function liveStateLabel(i: Item): string {
+  if (i.state === "claimed") return "결제했어요 · 자동 확인 중";
+  return i.candidates.length > 0 ? "결제 알림 옴" : "결제 전";
+}
+
 const kst = (iso: string | null) => {
   if (!iso) return "—";
   const d = new Date(new Date(iso).getTime() + 9 * 3600_000);
@@ -68,7 +77,10 @@ export function OnnuriPendingBanner() {
   const [items, setItems] = useState<Item[]>([]);
   const [cancels, setCancels] = useState<CancelItem[]>([]);
   const [open, setOpen] = useState(false);
+  const [liveOpen, setLiveOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const urgent = items.filter((i) => i.overdue);
+  const live = items.filter((i) => !i.overdue);
 
   const load = useCallback(async () => {
     try {
@@ -89,7 +101,8 @@ export function OnnuriPendingBanner() {
 
   useEffect(() => {
     const first = setTimeout(load, 0);
-    const t = setInterval(load, 60_000);
+    // 결제 요청이 '바로' 보이도록 20초마다 (요청 수가 적고 응답도 작다)
+    const t = setInterval(load, 20_000);
     const onFocus = () => load();
     window.addEventListener("focus", onFocus);
     return () => {
@@ -135,23 +148,55 @@ export function OnnuriPendingBanner() {
           await load();
         }}
       />
-      {items.length > 0 && (
+      {live.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setLiveOpen(true)}
+          className="w-full text-left px-5 md:px-8 py-3 bg-sky-600 text-white flex items-center gap-3 hover:bg-sky-700"
+        >
+          <span className="shrink-0 inline-flex items-center justify-center w-6 h-6 rounded-full bg-white text-sky-700 text-[13px] font-extrabold">
+            {live.length}
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-[14px] font-bold">온누리 결제 요청</span>
+            <span className="block text-[12.5px] text-white/85 truncate">
+              {live
+                .slice(0, 3)
+                .map((i) => `${i.memberName} ${i.amountWon.toLocaleString()}원 (${liveStateLabel(i)})`)
+                .join(" · ")}
+              {live.length > 3 ? ` 외 ${live.length - 3}건` : ""}
+            </span>
+          </span>
+          <span className="shrink-0 px-3 py-1.5 rounded-lg bg-white text-sky-700 text-[12.5px] font-bold">
+            보기
+          </span>
+        </button>
+      )}
+      <OnnuriConfirmModal
+        open={liveOpen}
+        items={live}
+        onClose={() => setLiveOpen(false)}
+        onDone={async () => {
+          await load();
+        }}
+      />
+      {urgent.length > 0 && (
       <button
         type="button"
         onClick={() => setOpen(true)}
         className="w-full text-left px-5 md:px-8 py-3 bg-red-600 text-white flex items-center gap-3 hover:bg-red-700"
       >
         <span className="shrink-0 inline-flex items-center justify-center w-6 h-6 rounded-full bg-white text-red-600 text-[13px] font-extrabold">
-          {items.length}
+          {urgent.length}
         </span>
         <span className="flex-1 min-w-0">
           <span className="block text-[14px] font-bold">미수 · 온누리 결제 확인 요망</span>
           <span className="block text-[12.5px] text-white/85 truncate">
-            {items
+            {urgent
               .slice(0, 3)
               .map((i) => `${i.memberName} ${i.amountWon.toLocaleString()}원`)
               .join(" · ")}
-            {items.length > 3 ? ` 외 ${items.length - 3}건` : ""} — 결제를 확인하고 승인해 주세요
+            {urgent.length > 3 ? ` 외 ${urgent.length - 3}건` : ""} — 결제를 확인하고 승인해 주세요
           </span>
         </span>
         <span className="shrink-0 px-3 py-1.5 rounded-lg bg-white text-red-700 text-[12.5px] font-bold">
@@ -161,7 +206,7 @@ export function OnnuriPendingBanner() {
       )}
       <OnnuriConfirmModal
         open={open}
-        items={items}
+        items={urgent}
         onClose={() => setOpen(false)}
         onDone={async () => {
           await load();
@@ -252,8 +297,16 @@ function OnnuriConfirmModal({
                 </div>
               </div>
               <div className="mt-1 text-[11.5px] font-semibold">
-                {it.state === "claimed" ? (
+                {it.state === "claimed" && it.overdue ? (
                   <span className="text-amber-700 dark:text-amber-300">임시 입장 중 · 공기계 알림과 자동으로 맞추지 못했어요</span>
+                ) : it.state === "claimed" ? (
+                  <span className="text-sky-700 dark:text-sky-300">
+                    회원이 &lsquo;결제했어요&rsquo;를 눌렀어요 · 공기계 알림으로 자동 확인 중 (10분 안에 안 맞으면 빨간 배너로 넘어가요)
+                  </span>
+                ) : it.candidates.length === 0 ? (
+                  <span className="text-sky-700 dark:text-sky-300">
+                    회원이 온누리 결제를 시작했어요 · 아직 &lsquo;결제했어요&rsquo;를 누르지 않았어요
+                  </span>
                 ) : (
                   <span className="text-sky-700 dark:text-sky-300">같은 금액 결제 알림은 왔는데 회원이 &lsquo;결제했어요&rsquo;를 누르지 않았어요</span>
                 )}
