@@ -7,6 +7,7 @@ import {
   staffDisplayName,
 } from "@/app/lib/crm-coupons-server";
 import { supabase } from "@/app/lib/supabase";
+import { normalizePassName } from "@/app/lib/crm-pass-name";
 import { requireCrmContext, isCrmError } from "@/app/lib/crm-auth";
 import { notifyCenterStaffSignupPurchase } from "@/app/lib/crm-staff-notify";
 import { ctxHasPermission } from "@/app/lib/crm-permissions";
@@ -205,6 +206,8 @@ export async function POST(request: Request) {
   ) {
     return NextResponse.json({ error: "필수 항목이 비어있습니다" }, { status: 400 });
   }
+  // 상품명에 이미 "(10회)" 가 있는데 발급 화면이 또 붙인 경우 하나로.
+  body.lesson_kind = normalizePassName(body.lesson_kind!);
 
   // 회원·강사가 본 센터 소속인지 확인 (강사는 미배정이면 검사 생략)
   const [{ data: m }, { data: t }] = await Promise.all([

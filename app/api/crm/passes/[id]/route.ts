@@ -1,6 +1,7 @@
 import { errDetail } from "@/app/lib/api-error";
 import { NextResponse, after } from "next/server";
 import { supabase } from "@/app/lib/supabase";
+import { normalizePassName } from "@/app/lib/crm-pass-name";
 import { requireCrmContext, isCrmError } from "@/app/lib/crm-auth";
 import { loadPermissionsForContext, ctxHasPermission, permissionDeniedResponse } from "@/app/lib/crm-permissions";
 import { notifyStaffMember } from "@/app/lib/crm-staff-notify";
@@ -256,7 +257,7 @@ export async function PATCH(
     patch.session_minutes = Number(body.session_minutes);
   }
   if (body.lesson_kind !== undefined && typeof body.lesson_kind === "string") {
-    const v = body.lesson_kind.trim();
+    const v = normalizePassName(body.lesson_kind);
     if (v) patch.lesson_kind = v;
   }
   if (body.total_sessions !== undefined && body.total_sessions >= 0) {
