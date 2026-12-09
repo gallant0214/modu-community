@@ -39,7 +39,8 @@ export type SalesListItem = {
 export async function loadSalesListItems(
   centerId: number,
   startYmd: string,
-  endExclYmd: string
+  endExclYmd: string,
+  options: { preferProductSeller?: boolean } = {}
 ): Promise<SalesListItem[]> {
   type Item = SalesListItem;
   const items: Item[] = [];
@@ -177,14 +178,14 @@ export async function loadSalesListItems(
 
     const [passRes, msRes, rnRes, nameMap, orderRes, staffRes] = await Promise.all([
       passIds.length
-        ? supabase.from("crm_passes").select("id, lesson_kind").in("id", passIds)
-        : Promise.resolve({ data: [] as { id: number; lesson_kind: string | null }[] }),
+        ? supabase.from("crm_passes").select("id, lesson_kind, seller_member_id").eq("center_id", centerId).in("id", passIds)
+        : Promise.resolve({ data: [] as { id: number; lesson_kind: string | null; seller_member_id: number | null }[] }),
       msIds.length
-        ? supabase.from("crm_memberships").select("id, plan_name").in("id", msIds)
-        : Promise.resolve({ data: [] as { id: number; plan_name: string | null }[] }),
+        ? supabase.from("crm_memberships").select("id, plan_name, seller_member_id").eq("center_id", centerId).in("id", msIds)
+        : Promise.resolve({ data: [] as { id: number; plan_name: string | null; seller_member_id: number | null }[] }),
       rnIds.length
-        ? supabase.from("crm_rentals").select("id, item_name").in("id", rnIds)
-        : Promise.resolve({ data: [] as { id: number; item_name: string | null }[] }),
+        ? supabase.from("crm_rentals").select("id, item_name, seller_member_id").eq("center_id", centerId).in("id", rnIds)
+        : Promise.resolve({ data: [] as { id: number; item_name: string | null; seller_member_id: number | null }[] }),
       fetchMemberNames(centerId, memberIds),
       // 🚨 pg_raw 는 경로별로만 읽는다(토스 응답의 결제별 secret 을 끌어오지 않게) — crm-pg-detail.ts
       orderIds.length
@@ -206,17 +207,37 @@ export async function loadSalesListItems(
         .filter((r) => r.firebase_uid)
         .map((r) => [r.firebase_uid as string, (r.display_name ?? "").trim() || null])
     );
-    const passName = new Map((passRes.data ?? []).map((p) => [p.id, p.lesson_kind ?? "수강권"]));
-    const msName = new Map((msRes.data ?? []).map((m) => [m.id, m.plan_name ?? "회원권"]));
-    const rnName = new Map((rnRes.data ?? []).map((r) => [r.id, r.item_name ?? "운동복"]));
+    const passes = new Map((passRes.data ?? []).map(row => [row.id, row]));
+    const memberships = new Map((msRes.data ?? []).map(row => [row.id, row]));
+    const rentals = new Map((rnRes.data ?? []).map(row => [row.id, row]));
+    const sellerNames = new Map<number, string>();
+    if (options.preferProductSeller) {
+      for (const result of [passRes, msRes, rnRes]) {
+        if ("error" in result && result.error) throw result.error;
+      }
+      const products = [...passes.values(), ...memberships.values(), ...rentals.values()];
+      const ids = [...new Set(products.map(row => row.seller_member_id).filter((id): id is number => id != null))];
+      if (ids.length) {
+        const { data, error } = await supabase.from("crm_center_members").select("id, display_name")
+          .eq("center_id", centerId).in("id", ids);
+        if (error) throw error;
+        for (const row of data ?? []) {
+          if (row.display_name?.trim()) sellerNames.set(row.id, row.display_name.trim());
+        }
+      }
+    }
 
     for (const p of pays) {
       let productName = "결제";
       let category = "기타";
-      if (p.pass_id) { productName = passName.get(p.pass_id) ?? "수강권"; category = "수강권"; }
-      else if (p.membership_id) { productName = msName.get(p.membership_id) ?? "회원권"; category = "회원권"; }
-      else if (p.rental_id) { productName = rnName.get(p.rental_id) ?? "운동복"; category = "운동복"; }
+      if (p.pass_id) { productName = passes.get(p.pass_id)?.lesson_kind ?? "수강권"; category = "수강권"; }
+      else if (p.membership_id) { productName = memberships.get(p.membership_id)?.plan_name ?? "회원권"; category = "회원권"; }
+      else if (p.rental_id) { productName = rentals.get(p.rental_id)?.item_name ?? "운동복"; category = "운동복"; }
       const pg = p.order_id ? pgByOrder.get(p.order_id) ?? null : null;
+      const sellerId = p.pass_id ? passes.get(p.pass_id)?.seller_member_id
+        : p.membership_id ? memberships.get(p.membership_id)?.seller_member_id
+        : p.rental_id ? rentals.get(p.rental_id)?.seller_member_id : null;
+      const recorder = p.recorded_by_uid ? staffName.get(p.recorded_by_uid) ?? null : null;
       const memberName = p.member_id ? nameMap.get(p.member_id) ?? null : null;
       items.push({
         date: p.paid_at ?? `${issuanceStart}T00:00:00+09:00`,
@@ -231,7 +252,7 @@ export async function loadSalesListItems(
         payment_id: p.id,
         sales_channel: pg ? pg.channel : p.source === "member_app" ? "회원앱" : "현장",
         payer_name: memberName,
-        staff_name: p.recorded_by_uid ? staffName.get(p.recorded_by_uid) ?? null : null,
+        staff_name: !pg && p.source !== "member_app" && sellerId != null ? sellerNames.get(sellerId) ?? recorder : recorder,
         pg,
       });
     }
