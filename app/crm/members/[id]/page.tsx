@@ -6487,6 +6487,8 @@ function HoldingDetailModal({
   const [activePause, setActivePause] = useState<{ start_date: string; end_date: string } | null>(null);
   /** 이 상품의 실제 결제 금액(결제 기록 합). 결제 기록이 없으면 null → price_won(이미 할인 후) 사용 */
   const [paidWon, setPaidWon] = useState<number | null>(null);
+  // 이 상품 결제에 쓴 쿠폰 이름. undefined=불러오는 중, null=없음
+  const [couponName, setCouponName] = useState<string | null | undefined>(undefined);
   const finalPaidWon = paidWon ?? Math.max(0, detail?.priceWon ?? 0);
   // 정가 = 실결제 + 할인 + 마일리지 (price_won 에 마일리지가 빠져 있든 아니든 결제 기록 기준이면 항상 맞다)
   const listPriceWon =
@@ -6600,6 +6602,7 @@ function HoldingDetailModal({
     setAssigningLocker(false);
     setActivePause(null);
     setPaidWon(null);
+    setCouponName(undefined);
     if (!open) return;
     (async () => {
       try {
@@ -6620,6 +6623,15 @@ function HoldingDetailModal({
               if (rows.length > 0) setPaidWon(rows.reduce((sum, r) => sum + (r.amount_won ?? 0), 0));
             })
             .catch(() => {});
+        }
+        if (detail?.id && detail.kind === "membership") {
+          fetch(`/api/crm/coupons/used-on?kind=${detail.kind}&id=${detail.id}`, {
+            headers: { authorization: `Bearer ${token}` },
+            cache: "no-store",
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((j) => setCouponName(j ? (j.coupon_name ?? null) : null))
+            .catch(() => setCouponName(null));
         }
         const res = await fetch("/api/crm/bootstrap", {
           headers: { authorization: `Bearer ${token}` },
@@ -6871,6 +6883,9 @@ function HoldingDetailModal({
                 "상품 금액",
                 `${formatWon(listPriceWon)}원${detail.vatIncluded ? " (부가세 포함)" : " (부가세 별도)"}`,
               ],
+              ...(detail.kind === "membership"
+                ? ([["쿠폰 적용", couponName === undefined ? "…" : couponName ?? "없음"]] as [string, React.ReactNode][])
+                : []),
               [
                 "할인 금액",
                 (detail.discountWon ?? 0) > 0
