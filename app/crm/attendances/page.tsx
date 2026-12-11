@@ -935,7 +935,7 @@ export default function CrmAttendancesPage() {
                       <span
                         className={`px-2 py-0.5 rounded text-[11px] font-semibold ${SOURCE_STYLE[a.source] ?? "bg-zinc-200 text-zinc-700"}`}
                       >
-                        {SOURCE_LABEL[a.source] ?? a.source}
+                        {SOURCE_LABEL[a.source] ?? "기타"}
                       </span>
                       <button
                         onClick={() => cancelAttendance(a)}

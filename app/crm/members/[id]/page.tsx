@@ -3051,6 +3051,8 @@ interface AttendanceRow {
 
 const SOURCE_LABEL_A: Record<string, string> = {
   touch: "터치출석",
+  touch_number: "터치·번호", // 터치출석 화면에서 출석번호 입력 (출석 현황 화면과 같은 표기)
+  touch_face: "터치·얼굴", // 터치출석 화면에서 얼굴 인식
   kiosk: "키오스크",
   face: "얼굴인식",
   manual: "수동",
@@ -3060,6 +3062,8 @@ const SOURCE_LABEL_A: Record<string, string> = {
 };
 const SOURCE_STYLE_A: Record<string, string> = {
   touch: "bg-[#6B7B3A]/10 text-[#6B7B3A] dark:bg-[#6B7B3A]/25 dark:text-[#A8B87A]",
+  touch_number: "bg-[#6B7B3A]/10 text-[#6B7B3A] dark:bg-[#6B7B3A]/25 dark:text-[#A8B87A]",
+  touch_face: "bg-violet-100 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300",
   kiosk: "bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300",
   face: "bg-violet-100 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300",
   manual: "bg-[#F5F0E5] text-[#8C8270] dark:bg-zinc-800 dark:text-zinc-400",
@@ -3207,7 +3211,7 @@ function MemberAttendanceSection({ memberId }: { memberId: number }) {
                         <span
                           className={`px-1.5 py-0.5 rounded text-[10.5px] font-semibold ${SOURCE_STYLE_A[r.source] ?? "bg-[#F5F0E5] text-[#8C8270] dark:bg-zinc-800 dark:text-zinc-400"}`}
                         >
-                          {SOURCE_LABEL_A[r.source] ?? r.source}
+                          {SOURCE_LABEL_A[r.source] ?? "기타"}
                         </span>
                       )}
                     </div>
