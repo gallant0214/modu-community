@@ -263,6 +263,9 @@ export async function notifyCenterStaffAttendance(params: {
     const cleanKind = (s: string) => (s || "").replace(/\s*\(\d+\s*회\)\s*$/, "").trim();
     for (const p of summary?.passes ?? []) {
       const total = p.total_sessions ?? 0;
+      // 🚨 횟수를 다 쓴 수강권(0/30회)은 빼고 지금 쓸 수 있는 것만 보여 준다(2026-12-11 사용자 요청).
+      //    무기한(9999-12-31) 수강권은 소진돼도 status 'valid' 로 남아 있어 예전엔 "0/30회 남음"이 줄줄이 붙었다.
+      if (total > 0 && (p.remaining_sessions ?? 0) <= 0) continue;
       const name = cleanKind(p.lesson_kind);
       if (total > 0) {
         // (수강권 이름) 8/10회 남음
