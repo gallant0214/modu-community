@@ -1,5 +1,5 @@
 import { supabase } from "@/app/lib/supabase";
-import { solapiConfigured, solapiSend, inferMsgType, normalizePhone } from "@/app/lib/solapi";
+import { smsConfigured, smsSend, inferMsgType, normalizePhone } from "@/app/lib/sms-provider";
 
 /**
  * CRM 문자 발송 공용 헬퍼.
@@ -114,12 +114,12 @@ export async function sendCrmSms(opts: {
   if (!smsAllowedForCenter(opts.centerId)) {
     return { ok: false, sent: 0, failed: receivers.length, message: SMS_NOT_READY_MESSAGE };
   }
-  if (!solapiConfigured()) {
+  if (!smsConfigured()) {
     return { ok: false, sent: 0, failed: receivers.length, message: "문자 발송 설정이 완료되지 않았습니다" };
   }
 
   const msgType = inferMsgType(msg);
-  const result = await solapiSend({ receivers, msg, subject: opts.title, msgType });
+  const result = await smsSend({ receivers, msg, subject: opts.title, msgType });
 
   try {
     await supabase.from("crm_sms_logs").insert({

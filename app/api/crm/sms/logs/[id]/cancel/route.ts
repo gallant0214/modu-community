@@ -3,7 +3,7 @@ import { supabase } from "@/app/lib/supabase";
 import { SMS_NOT_READY_MESSAGE, smsAllowedForCenter } from "@/app/lib/crm-sms-availability";
 import { requireCrmContext, isCrmError } from "@/app/lib/crm-auth";
 import { loadPermissionsForContext } from "@/app/lib/crm-permissions";
-import { solapiCancelSchedule } from "@/app/lib/solapi";
+import { smsCancelSchedule } from "@/app/lib/sms-provider";
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +48,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "접수되지 않은 예약이라 취소할 것이 없어요" }, { status: 400 });
   }
 
-  const r = await solapiCancelSchedule(row.aligo_msg_id);
+  const r = await smsCancelSchedule(row.aligo_msg_id);
   if (!r.ok) return NextResponse.json({ error: r.message }, { status: 502 });
 
   await supabase

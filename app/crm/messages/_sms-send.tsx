@@ -66,8 +66,7 @@ const TEST_PHONE_KEY = "crm.sms.testPhone";
  */
 const SMS_CHARGE_URL = "https://console.solapi.com/balance";
 
-/** 예약 발송 — 서버와 같은 범위 (5분 이후 ~ 90일 이내) */
-const SCHEDULE_MIN_LEAD_MS = 5 * 60_000;
+/** 예약 발송 — 서버와 같은 범위. 최소 리드는 사업자마다 달라 서버(/sms/remain)가 알려준다(솔라피 5분·SENS 10분) */
 const SCHEDULE_MAX_DAYS = 90;
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -143,6 +142,10 @@ export function SmsSendTab() {
   } | null>(null);
   const [sender, setSender] = useState<string>("");
   const [remainMsg, setRemainMsg] = useState<string>("");
+  // 문자 사업자 — SENS 는 월 후불이라 잔액·충전 개념이 없다(prepaid=false)
+  const [prepaid, setPrepaid] = useState(true);
+  const [providerLabel, setProviderLabel] = useState("");
+  const [minLeadMin, setMinLeadMin] = useState(5);
   const [numbersRaw, setNumbersRaw] = useState("");
   const [msg, setMsg] = useState("");
   const [title, setTitle] = useState("");
@@ -209,7 +212,7 @@ export function SmsSendTab() {
   const unitPrice = pricing ? (msgType === "SMS" ? pricing.sms : pricing.lms) : null;
   const estimatedCost = unitPrice != null ? unitPrice * allNumbers.length : null;
   const notEnoughCash =
-    estimatedCost != null && remain != null && estimatedCost > remain.balance;
+    prepaid && estimatedCost != null && remain != null && estimatedCost > remain.balance;
 
   // 캐시 부족 안내 창 — 필요 금액·현재 잔액
   const [cashShort, setCashShort] = useState<null | { need: number; balance: number; scheduled: boolean }>(null);
@@ -229,7 +232,17 @@ export function SmsSendTab() {
         return null;
       }
       if (data?.sender) setSender(data.sender);
+      if (data?.provider_label) setProviderLabel(String(data.provider_label));
+      if (data?.min_schedule_lead_min) setMinLeadMin(Number(data.min_schedule_lead_min));
+      if (data?.ok && data?.prepaid === false) {
+        // 후불(SENS) — 잔액이 없으니 캐시 부족 확인도 하지 않는다
+        setPrepaid(false);
+        setRemain(null);
+        setPricing(data?.pricing ?? null);
+        return null;
+      }
       if (data?.ok) {
+        setPrepaid(true);
         setRemain({ balance: data.balance, point: data.point });
         if (data?.pricing) setPricing(data.pricing);
         return Number(data.balance);
@@ -352,8 +365,8 @@ export function SmsSendTab() {
         alert(schedError || "예약 날짜와 시간을 골라 주세요.");
         return;
       }
-      if (scheduled.getTime() < Date.now() + SCHEDULE_MIN_LEAD_MS) {
-        alert("예약 시각은 지금부터 5분 이후로 골라 주세요.");
+      if (scheduled.getTime() < Date.now() + minLeadMin * 60_000) {
+        alert(`예약 시각은 지금부터 ${minLeadMin}분 이후로 골라 주세요.`);
         return;
       }
     }
@@ -650,13 +663,17 @@ export function SmsSendTab() {
                     notEnoughCash ? "text-red-600 dark:text-red-400" : "text-[#B4472A] dark:text-amber-300"
                   }`}
                 >
-                  {estimatedCost != null ? `${estimatedCost.toLocaleString()}원` : "단가 조회 실패"}
+                  {estimatedCost != null
+                    ? `${estimatedCost.toLocaleString()}원`
+                    : prepaid
+                      ? "단가 조회 실패"
+                      : "—"}
                 </dd>
               </div>
               {unitPrice != null && (
                 <div className="text-right text-[11px] text-[#A89B80]">
                   {msgType} {unitPrice.toLocaleString()}원 × {allNumbers.length}명
-                  <span className="ml-1 text-[10.5px]">(캐시 실차감 기준)</span>
+                  <span className="ml-1 text-[10.5px]">{prepaid ? "(캐시 실차감 기준)" : "(월 후불 단가 기준)"}</span>
                 </div>
               )}
               {notEnoughCash && (
@@ -670,7 +687,11 @@ export function SmsSendTab() {
             </dl>
 
             <div className="mt-4 rounded-lg bg-[#FBF7EB] px-3 py-2 text-[12px] text-[#6B5D47] dark:bg-zinc-950 dark:text-zinc-300">
-              {remain ? (
+              {!prepaid ? (
+                <>
+                  <strong>{providerLabel || "문자"}</strong> · 월 후불(등록한 카드로 매월 정산) — 충전 없이 바로 보낼 수 있어요
+                </>
+              ) : remain ? (
                 <>
                   캐시 <strong>{remain.balance.toLocaleString()}원</strong> · 포인트{" "}
                   <strong>{remain.point.toLocaleString()}P</strong>

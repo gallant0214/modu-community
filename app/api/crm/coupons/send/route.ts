@@ -5,7 +5,7 @@ import { supabase } from "@/app/lib/supabase";
 import { requireCrmContext, isCrmError } from "@/app/lib/crm-auth";
 import { ctxHasPermission } from "@/app/lib/crm-permissions";
 import { notifyMembersEach } from "@/app/lib/member-notify";
-import { inferMsgType, normalizePhone, solapiConfigured, solapiSendEach } from "@/app/lib/solapi";
+import { inferMsgType, normalizePhone, smsConfigured, smsSendEach } from "@/app/lib/sms-provider";
 import { logSmsSend } from "@/app/lib/crm-sms-log";
 import { resolveAudience } from "@/app/api/crm/messages/route";
 import {
@@ -156,7 +156,7 @@ export async function POST(request: Request) {
   if (wantsSms && !smsAllowedForCenter(ctx.centerId)) {
     return NextResponse.json({ error: SMS_NOT_READY_MESSAGE }, { status: 403 });
   }
-  if (wantsSms && !solapiConfigured()) {
+  if (wantsSms && !smsConfigured()) {
     return NextResponse.json({ error: "문자 발송 설정이 완료되지 않았어요" }, { status: 400 });
   }
 
@@ -298,7 +298,7 @@ export async function POST(request: Request) {
     const title = `[${ctx.centerName}] 쿠폰 도착`;
     for (let i = 0; i < items.length; i += SMS_CHUNK) {
       const chunk = items.slice(i, i + SMS_CHUNK);
-      const r = await solapiSendEach({ items: chunk, subject: title });
+      const r = await smsSendEach({ items: chunk, subject: title });
       smsSent += r.success;
       smsFailed += r.failed + (r.ok ? 0 : chunk.length - r.success - r.failed);
       // 발송 로그 — 문구가 하나뿐이면 그 문구, 회원마다 다르면 원본(변수 포함)을 남긴다

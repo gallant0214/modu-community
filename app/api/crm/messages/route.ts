@@ -5,7 +5,7 @@ import { supabase } from "@/app/lib/supabase";
 import { requireCrmContext, isCrmError } from "@/app/lib/crm-auth";
 import { loadPermissionsForContext } from "@/app/lib/crm-permissions";
 import { notifyMembersByIds } from "@/app/lib/member-notify";
-import { inferMsgType, normalizePhone, solapiConfigured, solapiSend } from "@/app/lib/solapi";
+import { inferMsgType, normalizePhone, smsConfigured, smsSend } from "@/app/lib/sms-provider";
 import { logSmsSend } from "@/app/lib/crm-sms-log";
 
 /** 솔라피 1회 요청 수신자 상한 */
@@ -132,7 +132,7 @@ export async function POST(request: Request) {
   if (wantsSms && !smsAllowedForCenter(ctx.centerId)) {
     return NextResponse.json({ error: SMS_NOT_READY_MESSAGE }, { status: 403 });
   }
-  if (wantsSms && !solapiConfigured()) {
+  if (wantsSms && !smsConfigured()) {
     return NextResponse.json({ error: "문자 발송 설정이 완료되지 않았어요" }, { status: 400 });
   }
 
@@ -268,7 +268,7 @@ export async function POST(request: Request) {
     let failed = 0;
     for (let i = 0; i < receivers.length; i += SMS_CHUNK) {
       const chunk = receivers.slice(i, i + SMS_CHUNK);
-      const r = await solapiSend({ receivers: chunk, msg: bodyText, subject: title || undefined, msgType });
+      const r = await smsSend({ receivers: chunk, msg: bodyText, subject: title || undefined, msgType });
       sent += r.success;
       failed += r.failed + (r.ok ? 0 : chunk.length - r.success - r.failed);
       await logSmsSend({

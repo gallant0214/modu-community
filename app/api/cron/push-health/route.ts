@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isCronAuthorized } from "@/app/lib/cron-auth";
 import { checkPushHealth, summarizeFailure } from "@/app/lib/push-health";
-import { solapiConfigured, solapiSend } from "@/app/lib/solapi";
+import { smsConfigured, smsSend } from "@/app/lib/sms-provider";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -33,8 +33,8 @@ export async function GET(req: NextRequest) {
     const summary = summarizeFailure(health);
     console.error("[push-health] 푸시 점검 실패:", summary);
     const phone = process.env.OPS_ALERT_PHONE;
-    if (isCron && phone && solapiConfigured()) {
-      const r = await solapiSend({
+    if (isCron && phone && smsConfigured()) {
+      const r = await smsSend({
         receivers: [phone],
         subject: "푸시 점검 실패",
         msg:

@@ -6,6 +6,7 @@
  */
 import crypto from "node:crypto";
 import { smsByteLength, smsTypeFor } from "@/app/lib/sms-length";
+import type { SmsSendResult } from "@/app/lib/sms-types";
 
 const SOLAPI_BASE = "https://api.solapi.com";
 
@@ -35,14 +36,8 @@ export function inferMsgType(msg: string): "SMS" | "LMS" {
   return smsTypeFor(msg);
 }
 
-export interface SolapiSendResult {
-  ok: boolean;
-  total: number;
-  success: number;
-  failed: number;
-  message: string;
-  groupId?: string;
-}
+/** 공통 결과 형태(sms-types.ts) — 예전 이름도 유지 */
+export type SolapiSendResult = SmsSendResult;
 
 /** 여러 수신자에게 동일 내용 발송(send-many/detail) */
 export async function solapiSend(opts: {
