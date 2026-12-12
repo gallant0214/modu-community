@@ -14,6 +14,7 @@ import { fireAutoMessage, fireFirstPurchaseMessage } from "@/app/lib/crm-auto-me
 import { syncRegistrationType, syncMemberRegistrationDates } from "@/app/lib/crm-registration-type";
 import { rentalKindKey } from "@/app/lib/crm-locker-sync";
 import { ctxHasPermission } from "@/app/lib/crm-permissions";
+import { effectiveDailyLimit, loadProductDailyLimits } from "@/app/lib/crm-checkin";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +38,7 @@ export async function GET(request: Request) {
   let query = supabase
     .from("crm_memberships")
     .select(
-      "id, member_id, seller_member_id, plan_name, duration_days, price_won, discount_won, mileage_earned, mileage_used, attendance_mileage_earn, vat_included, payment_method, payment_method_custom, start_date, expires_at, purchased_at, status, memo, outstanding_won, payment_status, is_paused, created_at"
+      "id, member_id, seller_member_id, plan_name, duration_days, price_won, discount_won, mileage_earned, mileage_used, attendance_mileage_earn, daily_check_in_limit, vat_included, payment_method, payment_method_custom, start_date, expires_at, purchased_at, status, memo, outstanding_won, payment_status, is_paused, created_at"
     )
     .eq("center_id", ctx.centerId)
     .neq("status", "deleted")
@@ -66,7 +67,22 @@ export async function GET(request: Request) {
   }
 
   type Row = Record<string, unknown> & { member_id: number; purchased_at?: string | null; id: number };
-  const rows: Row[] = (data ?? []).map((p) => ({ ...p, kind: "membership" as const }));
+  // 회원 1명 조회(회원 상세)에는 '1일 출석 가능 횟수'의 실제 적용값을 함께 준다
+  //   — 회원권에 따로 정한 값이 없으면 상품관리 설정. 출석 판정과 같은 함수를 쓴다.
+  const productLimits = memberId ? await loadProductDailyLimits(ctx.centerId) : null;
+  const rows: Row[] = (data ?? []).map((p) => ({
+    ...p,
+    kind: "membership" as const,
+    ...(productLimits
+      ? {
+          effective_daily_check_in_limit: effectiveDailyLimit(
+            (p as { plan_name: string }).plan_name,
+            (p as { daily_check_in_limit: number | null }).daily_check_in_limit,
+            productLimits
+          ),
+        }
+      : {}),
+  }));
 
   // 대여권(운동복·락커) 결제 이력 합치기 — 회원권과 같은 열을 쓰도록 모양을 맞춘다
   if (url.searchParams.get("include_rentals") === "1") {

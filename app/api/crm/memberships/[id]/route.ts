@@ -55,6 +55,8 @@ export async function PATCH(
     payment_method_custom?: string;
     seller_member_id?: number;
     attendance_mileage_earn?: number;
+    /** 이 회원권의 1일 출석 가능 횟수. 0=무제한, N=하루 N회, null=상품 설정을 따름 */
+    daily_check_in_limit?: number | null;
   };
   try {
     body = await request.json();
@@ -116,6 +118,17 @@ export async function PATCH(
       0,
       Math.floor(Number(body.attendance_mileage_earn) || 0)
     );
+  }
+  if (body.daily_check_in_limit !== undefined) {
+    if (body.daily_check_in_limit === null) {
+      patch.daily_check_in_limit = null;
+    } else {
+      const n = Math.floor(Number(body.daily_check_in_limit));
+      if (!Number.isFinite(n) || n < 0 || n > 99) {
+        return NextResponse.json({ error: "1일 출석 가능 횟수를 확인해 주세요" }, { status: 400 });
+      }
+      patch.daily_check_in_limit = n;
+    }
   }
   // 유효기간 변경 시 status 재계산 (기간제: 만료일 기준. 환불은 유지).
   // → 무기한(9999)/기간 연장 시 자동으로 '유효'로 전환.

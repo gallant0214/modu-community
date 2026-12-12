@@ -8,8 +8,8 @@ export interface CheckinMember {
   birth: string | null;
 }
 
-/** 1일 1회 입장 상품인데 같은 날 또 들어왔을 때 안내 문구 */
-export const DAILY_ONCE_MESSAGE = "1일 1회 입장 가능한 상품입니다.";
+/** 하루 출석 가능 횟수를 넘겨 들어왔을 때 안내 문구 */
+export const dailyLimitMessage = (limit: number) => `1일 ${limit}회 입장 가능한 상품입니다.`;
 
 // 출석포인트 적립 대상 source (회원 자가 체크인만). 직원 수동(manual)은 제외.
 const MILEAGE_AWARD_SOURCES = new Set([
@@ -21,20 +21,52 @@ const MILEAGE_AWARD_SOURCES = new Set([
   "ble", // 회원앱 블루투스 자동 출석(센터 태블릿 근처에서 회원 폰이 감지)
 ]);
 
+/** 상품명 정규화 — 발급 시 "(10회)" 같은 꼬리표가 붙는다 */
+const normProductName = (v: string | null | undefined) =>
+  (v ?? "").replace(/\s*\(\d+\s*회\)\s*$/, "").replace(/\s+/g, "").trim();
+
 /**
- * 이 회원이 '1일 1회 입장' 제한 대상인지 (상품관리의 하루 출석 가능 횟수 기준).
- *
- * 발급 레코드에는 이 설정이 복사돼 있지 않아 **상품명으로 매칭**한다
- * (회원권=plan_name, 수강권=lesson_kind ↔ crm_products.name).
- * 보유 상품 중 '무제한(0)' 이 하나라도 있으면 제한하지 않는다. 매칭되는 상품이 없으면
- * 기본값(1회)을 따른다 — 상품관리 기본이 1회이기 때문.
+ * 센터 상품의 '일일 입장 가능 횟수' — 상품명(정규화) → 횟수(0=무제한).
+ * 회원권에 개별 설정이 없을 때의 기준값. 결제 상세 화면도 같은 값을 보여 준다.
  */
-export async function isDailyOnceMember(centerId: number, memberId: number): Promise<boolean> {
+export async function loadProductDailyLimits(centerId: number): Promise<Map<string, number>> {
+  const { data: products } = await supabase
+    .from("crm_products")
+    .select("name, daily_check_in_limit")
+    .eq("center_id", centerId)
+    .eq("status", "active");
+  const map = new Map<string, number>();
+  for (const pr of (products ?? []) as { name: string; daily_check_in_limit: number | null }[]) {
+    map.set(normProductName(pr.name), Number(pr.daily_check_in_limit ?? 1));
+  }
+  return map;
+}
+
+/** 회원권 1건의 하루 출석 가능 횟수 — 개별 설정이 있으면 그 값, 없으면 상품 설정, 그것도 없으면 1회 */
+export function effectiveDailyLimit(
+  planName: string | null | undefined,
+  override: number | null | undefined,
+  productLimits: Map<string, number>
+): number {
+  if (override != null) return Math.max(0, Number(override) || 0);
+  return productLimits.get(normProductName(planName)) ?? 1;
+}
+
+/**
+ * 이 회원의 '하루 출석 가능 횟수'.
+ *   null = 유효 상품이 없어 이 판정을 하지 않음, 0 = 무제한, N = 하루 N회.
+ *
+ * 회원권은 **그 회원권에 따로 정한 값**(결제 상세 → 수정)이 있으면 그것을 쓰고,
+ * 없으면 상품관리 설정을 **상품명으로 매칭**해 쓴다(회원권=plan_name, 수강권=lesson_kind).
+ * 매칭되는 상품이 없으면 기본값 1회 — 상품관리 기본이 1회이기 때문.
+ * 여러 상품을 들고 있으면 가장 넉넉한 값을 따른다(무제한이 하나라도 있으면 무제한).
+ */
+export async function memberDailyLimit(centerId: number, memberId: number): Promise<number | null> {
   const ymd = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
-  const [{ data: memberships }, { data: passes }, { data: products }] = await Promise.all([
+  const [{ data: memberships }, { data: passes }, limitByName] = await Promise.all([
     supabase
       .from("crm_memberships")
-      .select("plan_name")
+      .select("plan_name, daily_check_in_limit")
       .eq("center_id", centerId)
       .eq("member_id", memberId)
       .eq("status", "valid")
@@ -50,32 +82,20 @@ export async function isDailyOnceMember(centerId: number, memberId: number): Pro
       .eq("is_paused", false)
       .gte("expires_at", ymd)
       .or(`start_date.lte.${ymd},start_date.is.null`),
-    supabase
-      .from("crm_products")
-      .select("name, daily_check_in_limit")
-      .eq("center_id", centerId)
-      .eq("status", "active"),
+    loadProductDailyLimits(centerId),
   ]);
 
-  // 상품명 정규화 — 발급 시 "(10회)" 같은 꼬리표가 붙는다
-  const norm = (v: string | null | undefined) =>
-    (v ?? "").replace(/\s*\(\d+\s*회\)\s*$/, "").replace(/\s+/g, "").trim();
-  const limitByName = new Map<string, number>();
-  for (const pr of (products ?? []) as { name: string; daily_check_in_limit: number | null }[]) {
-    limitByName.set(norm(pr.name), Number(pr.daily_check_in_limit ?? 1));
-  }
-
-  const heldNames = [
-    ...((memberships ?? []) as { plan_name: string }[]).map((m) => norm(m.plan_name)),
-    ...((passes ?? []) as { lesson_kind: string }[]).map((p) => norm(p.lesson_kind)),
+  const limits = [
+    ...((memberships ?? []) as { plan_name: string; daily_check_in_limit: number | null }[]).map((m) =>
+      effectiveDailyLimit(m.plan_name, m.daily_check_in_limit, limitByName)
+    ),
+    ...((passes ?? []) as { lesson_kind: string }[]).map((p) =>
+      effectiveDailyLimit(p.lesson_kind, null, limitByName)
+    ),
   ];
-  if (heldNames.length === 0) return false; // 유효 상품이 없으면 이 판정에 걸지 않는다
-
-  // 무제한(0) 상품을 하나라도 들고 있으면 제한 없음
-  for (const n of heldNames) {
-    if (limitByName.get(n) === 0) return false;
-  }
-  return true;
+  if (limits.length === 0) return null; // 유효 상품이 없으면 이 판정에 걸지 않는다
+  if (limits.includes(0)) return 0; // 무제한 상품을 하나라도 들고 있으면 제한 없음
+  return Math.max(...limits);
 }
 
 /**
@@ -105,9 +125,12 @@ export async function runCheckIn(
   } catch {
     /* 설정 조회 실패 시 기본 5분 */
   }
-  // '1일 1회 입장' 상품 회원은 2시간 안에 다시 찍으면 '이미 출석하셨습니다'(중복)로 본다.
-  const dailyOnce = await isDailyOnceMember(centerId, member.id);
-  const dedupMinutes = source === "touch_face" ? 120 : dailyOnce ? Math.max(reentryMin, 120) : reentryMin;
+  // '1일 1회 입장' 회원은 2시간 안에 다시 찍으면 '이미 출석하셨습니다'(중복)로 본다.
+  // 하루 2회 이상 허용된 회원은 일반 재입장 간격을 쓴다(2시간으로 묶으면 두 번째 입장이 막힌다).
+  const dailyLimit = await memberDailyLimit(centerId, member.id);
+  const limited = dailyLimit != null && dailyLimit > 0;
+  const dedupMinutes =
+    source === "touch_face" ? 120 : dailyLimit === 1 ? Math.max(reentryMin, 120) : reentryMin;
   const cutoff = new Date(Date.now() - dedupMinutes * 60 * 1000).toISOString();
   const { data: recent } = await supabase
     .from("crm_attendances")
@@ -142,9 +165,9 @@ export async function runCheckIn(
     };
   }
 
-  // 오늘(KST) 이미 출석한 적이 있는지 — 1일 1회 상품 회원의 재입장 경고 판정용
-  let attendedEarlierToday = false;
-  if (dailyOnce) {
+  // 오늘(KST) 이미 몇 번 출석했는지 — 하루 출석 가능 횟수를 넘겼는지 판정용
+  let attendedCountToday = 0;
+  if (limited) {
     const ymdNow = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
     const dayStart = new Date(`${ymdNow}T00:00:00+09:00`).toISOString();
     const { data: todayRows } = await supabase
@@ -153,8 +176,8 @@ export async function runCheckIn(
       .eq("center_id", centerId)
       .eq("member_id", member.id)
       .gte("checked_in_at", dayStart)
-      .limit(1);
-    attendedEarlierToday = (todayRows ?? []).length > 0;
+      .limit(dailyLimit as number);
+    attendedCountToday = (todayRows ?? []).length;
   }
 
   /* 🚨 동시 중복 삽입 차단 (2026-10-17)
@@ -208,14 +231,14 @@ export async function runCheckIn(
     ? await awardAttendanceMileage(centerId, member.id, created.id)
     : 0;
 
-  // 1일 1회 상품인데 오늘 두 번째 이상(2시간 초과) → 기록은 남기고 경고음 + 안내
-  const dailyLimitWarn = dailyOnce && attendedEarlierToday;
+  // 하루 출석 가능 횟수를 이미 다 쓴 뒤의 입장 → 기록은 남기고 경고음 + 안내
+  const dailyLimitWarn = limited && attendedCountToday >= (dailyLimit as number);
 
   let voiceMessages: string[] = [];
   try {
     const v = await buildAttendanceVoiceMessages(centerId, member);
     if (dailyLimitWarn) {
-      voiceMessages = [DAILY_ONCE_MESSAGE];
+      voiceMessages = [dailyLimitMessage(dailyLimit as number)];
     } else {
       // 🚨 예전에는 유효 회원에게 v.greeting(환영 인사)만 재생했는데, 그 때문에
       //    '시작 예정일' · 만료 임박 · 미수금 · 생일 안내가 전부 버려졌다.
@@ -235,8 +258,10 @@ export async function runCheckIn(
     attendance: created,
     mileage_awarded: mileageAwarded,
     voice_messages: voiceMessages,
-    /** '1일 1회 입장' 상품인데 같은 날 또 들어옴 → 화면·경고음으로 알린다 */
+    /** 하루 출석 가능 횟수를 넘겨 들어옴 → 화면·경고음으로 알린다 */
     daily_limit_warn: dailyLimitWarn,
+    /** 이 회원의 하루 출석 가능 횟수(경고 문구용). 제한 없으면 null */
+    daily_limit: limited ? dailyLimit : null,
     summary,
   };
 }

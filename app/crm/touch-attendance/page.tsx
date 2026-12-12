@@ -71,6 +71,8 @@ type Result =
       duplicate?: boolean;
       /** 1일 1회 입장 상품인데 같은 날 또 들어옴 */
       dailyLimitWarn?: boolean;
+      /** 하루 출석 가능 횟수(경고 문구용) */
+      dailyLimit?: number | null;
       mileageAwarded?: number;
       summary?: CheckinSummary;
     }
@@ -315,6 +317,7 @@ export function TouchAttendanceKiosk({ kioskToken }: { kioskToken?: string }) {
             photo: c.member?.face_thumb ?? null,
             duplicate: !!c.duplicate,
             dailyLimitWarn: !!c.daily_limit_warn,
+            dailyLimit: c.daily_limit ?? null,
             mileageAwarded: c.mileage_awarded ?? 0,
             summary: c.summary as CheckinSummary | undefined,
           };
@@ -412,6 +415,7 @@ export function TouchAttendanceKiosk({ kioskToken }: { kioskToken?: string }) {
           photo: data.member?.face_thumb ?? member.face_thumb ?? null,
           duplicate: data.duplicate,
           dailyLimitWarn: !!data.daily_limit_warn,
+          dailyLimit: data.daily_limit ?? null,
           mileageAwarded: data.mileage_awarded ?? 0,
           summary: data.summary as CheckinSummary | undefined,
         });
@@ -1172,6 +1176,7 @@ function CheckinResultScreen({
     photo?: string | null;
     duplicate?: boolean;
     dailyLimitWarn?: boolean;
+    dailyLimit?: number | null;
     mileageAwarded?: number;
     summary?: CheckinSummary;
   };
@@ -1364,7 +1369,7 @@ function CheckinResultScreen({
             {/* 1일 1회 입장 상품인데 같은 날 또 들어옴 — 경고음과 함께 크게 알린다 */}
             {data.dailyLimitWarn && (
               <div className="mt-3 px-4 py-2.5 rounded-lg bg-red-500/15 border border-red-500/50 text-red-300 text-[17px] md:text-[19px] font-bold text-center">
-                1일 1회 입장 가능한 상품입니다
+                1일 {data.dailyLimit ?? 1}회 입장 가능한 상품입니다
               </div>
             )}
           </div>

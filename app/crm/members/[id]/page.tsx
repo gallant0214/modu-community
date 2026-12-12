@@ -5635,6 +5635,8 @@ interface MembershipRow {
   payment_status: string;
   is_paused?: boolean;
   attendance_mileage_earn?: number;
+  /** 1일 출석 가능 횟수의 실제 적용값(0=무제한) — 회원권 개별 설정이 없으면 상품 설정 */
+  effective_daily_check_in_limit?: number;
   purchased_at?: string | null;
   created_at: string;
 }
@@ -5682,6 +5684,8 @@ interface PaymentDetail {
   mileageUsed?: number | null;
   /** 출석 시 적립 마일리지(이 발급 건 스냅샷). 회원권 편집에서 개별 수정 */
   attendanceMileageEarn?: number | null;
+  /** 1일 출석 가능 횟수(0=무제한). 회원권 편집에서 개별 수정 */
+  dailyCheckInLimit?: number | null;
   sellerName?: string | null;
   paidAt?: string | null;
   memo?: string | null;
@@ -5720,6 +5724,7 @@ function membershipToDetail(
     mileageEarned: m.mileage_earned,
     mileageUsed: m.mileage_used,
     attendanceMileageEarn: m.attendance_mileage_earn ?? 0,
+    dailyCheckInLimit: m.effective_daily_check_in_limit ?? null,
     sellerName: sellerName(m.seller_member_id),
     paidAt: m.purchased_at ?? m.created_at,
     memo: m.memo,
@@ -6394,6 +6399,9 @@ function HoldingDetailModal({
   // 출석 마일리지 적립 (이 회원의 이 회원권에만 개별 적용 — 스냅샷)
   const [eMileageOn, setEMileageOn] = useState(false);
   const [eMileageAmount, setEMileageAmount] = useState(0);
+  // 1일 출석 가능 횟수 (이 회원의 이 회원권에만 개별 적용)
+  const [eDailyLimit, setEDailyLimit] = useState(1);
+  const [eDailyUnlimited, setEDailyUnlimited] = useState(false);
 
   // 락커 배정 (미배정 락커 대여권 전용) — 구역 선택 → 배치도에서 빈 락커 선택
   const [lockerAssignOpen, setLockerAssignOpen] = useState(false);
@@ -6707,6 +6715,8 @@ function HoldingDetailModal({
     setEMemo(detail.memo ?? "");
     setEMileageAmount(detail.attendanceMileageEarn ?? 0);
     setEMileageOn((detail.attendanceMileageEarn ?? 0) > 0);
+    setEDailyUnlimited(detail.dailyCheckInLimit === 0);
+    setEDailyLimit(Math.max(1, detail.dailyCheckInLimit ?? 1));
     setError("");
     setEditing(true);
   };
@@ -6775,6 +6785,12 @@ function HoldingDetailModal({
           memo: eMemo,
           ...(detail.kind === "membership"
             ? { attendance_mileage_earn: eMileageOn ? Math.max(0, eMileageAmount) : 0 }
+            : {}),
+          // 1일 출석 가능 횟수 — 바꿨을 때만 보낸다(안 바꾸면 상품 설정을 계속 따른다)
+          ...(detail.kind === "membership" &&
+          detail.dailyCheckInLimit != null &&
+          (eDailyUnlimited ? 0 : Math.max(1, eDailyLimit)) !== detail.dailyCheckInLimit
+            ? { daily_check_in_limit: eDailyUnlimited ? 0 : Math.max(1, eDailyLimit) }
             : {}),
         }),
       });
@@ -6887,6 +6903,9 @@ function HoldingDetailModal({
                 "상품 금액",
                 `${formatWon(listPriceWon)}원${detail.vatIncluded ? " (부가세 포함)" : " (부가세 별도)"}`,
               ],
+              ...(detail.kind === "membership" && detail.dailyCheckInLimit != null
+                ? ([["1일 출석 가능 횟수", detail.dailyCheckInLimit === 0 ? "무제한" : `${detail.dailyCheckInLimit}회`]] as [string, React.ReactNode][])
+                : []),
               ...(detail.kind === "membership"
                 ? ([["쿠폰 적용", couponName === undefined ? "…" : couponName ?? "없음"]] as [string, React.ReactNode][])
                 : []),
@@ -7088,6 +7107,45 @@ function HoldingDetailModal({
                   )}
                   <p className="text-[11.5px] text-[#A89B80] leading-relaxed">
                     이 설정은 <strong>이 회원의 이 회원권에만</strong> 적용돼요(상품 원본·다른 회원과 무관).
+                  </p>
+                </div>
+              )}
+
+              {/* 1일 출석 가능 횟수 — 이 회원의 이 회원권에만 개별 적용 (상품관리와 같은 입력 방식) */}
+              {detail.kind === "membership" && detail.dailyCheckInLimit != null && (
+                <div className="rounded-lg border border-[#E8E0D0] dark:border-zinc-800 bg-[#FBF7EB]/50 dark:bg-zinc-900/40 p-3 space-y-2">
+                  <div className="text-[13px] font-semibold text-[#3A342A] dark:text-zinc-200">
+                    1일 출석 가능 횟수
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="relative flex-1 max-w-[160px]">
+                      <input
+                        type="number"
+                        min={1}
+                        max={99}
+                        disabled={eDailyUnlimited}
+                        value={eDailyLimit}
+                        onChange={(e) =>
+                          setEDailyLimit(Math.min(99, Math.max(1, Number(e.target.value) || 1)))
+                        }
+                        className={`${crmInputClass} pr-9 disabled:opacity-50`}
+                      />
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#6B5D47] dark:text-zinc-400">
+                        회
+                      </span>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={eDailyUnlimited}
+                        onChange={(e) => setEDailyUnlimited(e.target.checked)}
+                        className="w-4 h-4 accent-[#6B7B3A]"
+                      />
+                      <span className="text-[13px] text-[#3A342A] dark:text-zinc-300">무제한</span>
+                    </label>
+                  </div>
+                  <p className="text-[11.5px] text-[#A89B80] leading-relaxed">
+                    하루에 이 회원권으로 입장할 수 있는 횟수예요. <strong>이 회원의 이 회원권에만</strong> 적용돼요(상품 원본·다른 회원과 무관).
                   </p>
                 </div>
               )}
