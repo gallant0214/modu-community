@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { loadSmsOptoutNumber } from "@/app/lib/crm-sms-optout";
 import { SMS_NOT_READY_MESSAGE, smsAllowedForCenter } from "@/app/lib/crm-sms-availability";
 import { requireCrmContext, isCrmError } from "@/app/lib/crm-auth";
 import { loadPermissionsForContext } from "@/app/lib/crm-permissions";
@@ -30,6 +31,8 @@ export async function GET(request: Request) {
   }
   const provider = smsProvider();
   const common = {
+    /** 센터의 무료수신거부 번호 — 광고 문자에 자동으로 붙는다(화면 안내·예상 요금 계산용) */
+    optout_number: await loadSmsOptoutNumber(ctx.centerId),
     provider,
     provider_label: smsProviderLabel(provider),
     min_schedule_lead_min: Math.round(smsMinScheduleLeadMs() / 60_000),

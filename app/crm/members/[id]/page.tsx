@@ -2,6 +2,7 @@
 
 import { Children, isValidElement, useCallback, useEffect, useRef, useState } from "react";
 import { smsTypeFor } from "@/app/lib/sms-length";
+import { applySmsOptout, willAppendSmsOptout } from "@/app/lib/sms-optout";
 import { SmsCostEstimate, useSmsPricing } from "../../messages/_sms-send";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -1466,7 +1467,10 @@ function MemberMessageButton({
   const smsAvailable = !smsLocked && !!memberPhone;
   // 예상 문자 요금 — 문자를 고르면 1건 단가를 한 번 불러온다
   const smsOn = open && channel === "sms" && smsAvailable;
-  const { prepaid: smsPrepaid, unitFor: smsUnitFor } = useSmsPricing(smsOn);
+  const { prepaid: smsPrepaid, unitFor: smsUnitFor, optoutNumber } = useSmsPricing(smsOn);
+  // 광고 문자((광고) 표기)면 무료수신거부 번호가 자동으로 붙는다 — 붙은 내용 기준으로 요금을 센다
+  const smsFinalText = applySmsOptout(text.trim(), optoutNumber);
+  const optoutAuto = smsOn && willAppendSmsOptout(text.trim(), optoutNumber);
 
   const loadPhrases = useCallback(async () => {
     try {
@@ -1772,11 +1776,16 @@ function MemberMessageButton({
             </div>
           )}
 
+          {optoutAuto && (
+            <p className="text-[11.5px] font-semibold text-[#6B7B3A] dark:text-[#A8B87A]">
+              (광고) 문자라 &lsquo;무료수신거부 {optoutNumber}&rsquo; 가 문자 맨 아래에 자동으로 붙어요.
+            </p>
+          )}
           {smsOn && text.trim() && (
             <SmsCostEstimate
               count={1}
-              msgType={smsTypeFor(text.trim())}
-              unitPrice={smsUnitFor(smsTypeFor(text.trim()))}
+              msgType={smsTypeFor(smsFinalText)}
+              unitPrice={smsUnitFor(smsTypeFor(smsFinalText))}
               prepaid={smsPrepaid}
             />
           )}

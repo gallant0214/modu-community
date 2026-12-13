@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { useAuth } from "@/app/components/auth-provider";
 import { CrmModal } from "../_components/crm-modal";
 import { parsePhoneList as parseNumbers } from "@/app/lib/phone-list";
+import { applySmsOptout, willAppendSmsOptout } from "@/app/lib/sms-optout";
 import { LMS_MAX_BYTES, SMS_MAX_BYTES, smsByteLength, smsTypeFor } from "@/app/lib/sms-length";
 
 /** 입력한 문자 내용이 단문(SMS)인지 장문(LMS)인지 — 글자 수에 따라 바로 바뀐다. 서버 발송 유형과 같은 기준 */
@@ -137,11 +138,14 @@ function Panel({
 export function useSmsPricing(enabled: boolean): {
   pricing: { sms: number; lms: number } | null;
   prepaid: boolean;
+  /** 센터의 무료수신거부 번호 — 광고 문자에 자동으로 붙는다 */
+  optoutNumber: string | null;
   unitFor: (type: "SMS" | "LMS") => number | null;
 } {
   const { getIdToken } = useAuth();
   const [pricing, setPricing] = useState<{ sms: number; lms: number } | null>(null);
   const [prepaid, setPrepaid] = useState(false);
+  const [optoutNumber, setOptoutNumber] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     if (!enabled || loaded) return;
@@ -158,6 +162,7 @@ export function useSmsPricing(enabled: boolean): {
         if (!alive) return;
         if (data?.pricing) setPricing({ sms: Number(data.pricing.sms), lms: Number(data.pricing.lms) });
         setPrepaid(data?.prepaid === true);
+        setOptoutNumber(typeof data?.optout_number === "string" && data.optout_number ? data.optout_number : null);
         setLoaded(true);
       } catch {
         /* 단가를 못 불러오면 금액 칸만 '—' */
@@ -171,7 +176,7 @@ export function useSmsPricing(enabled: boolean): {
     (type: "SMS" | "LMS") => (pricing ? (type === "SMS" ? pricing.sms : pricing.lms) : null),
     [pricing]
   );
-  return { pricing, prepaid, unitFor };
+  return { pricing, prepaid, optoutNumber, unitFor };
 }
 
 /**
@@ -285,8 +290,18 @@ export function SmsSendTab() {
     return Array.from(set);
   }, [recipients, directNumbers]);
 
-  // 서버는 앞뒤 공백을 지우고 보낸다 — 같은 내용으로 길이를 센다
-  const sendText = msg.trim();
+  // 센터의 무료수신거부 번호(080-…) — [+ 무료수신거부 번호] 버튼이 붙이는 값. 수정은 직급권한 '무료수신거부 번호 수정'
+  const [optoutNumber, setOptoutNumber] = useState<string | null>(null);
+  const [canEditOptout, setCanEditOptout] = useState(false);
+  /** 수정 창에 입력 중인 값(null = 창 닫힘) */
+  const [optoutDraft, setOptoutDraft] = useState<string | null>(null);
+  const [optoutSaving, setOptoutSaving] = useState(false);
+  const [optoutError, setOptoutError] = useState("");
+
+  // 서버는 앞뒤 공백을 지우고 보낸다 — 같은 내용으로 길이를 센다.
+  // 광고 문자((광고) 표기)면 무료수신거부 번호가 자동으로 붙으므로 붙은 내용 기준으로 길이·요금을 센다
+  const optoutAuto = willAppendSmsOptout(msg.trim(), optoutNumber);
+  const sendText = applySmsOptout(msg.trim(), optoutNumber);
   const tooLong = smsByteLength(sendText) > LMS_MAX_BYTES;
   const msgType = smsTypeFor(sendText);
 
@@ -299,13 +314,6 @@ export function SmsSendTab() {
   // 캐시 부족 안내 창 — 필요 금액·현재 잔액
   const [cashShort, setCashShort] = useState<null | { need: number; balance: number; scheduled: boolean }>(null);
 
-  // 센터의 무료수신거부 번호(080-…) — [+ 무료수신거부 번호] 버튼이 붙이는 값. 수정은 직급권한 '무료수신거부 번호 수정'
-  const [optoutNumber, setOptoutNumber] = useState<string | null>(null);
-  const [canEditOptout, setCanEditOptout] = useState(false);
-  /** 수정 창에 입력 중인 값(null = 창 닫힘) */
-  const [optoutDraft, setOptoutDraft] = useState<string | null>(null);
-  const [optoutSaving, setOptoutSaving] = useState(false);
-  const [optoutError, setOptoutError] = useState("");
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -772,8 +780,12 @@ export function SmsSendTab() {
                 </button>
               )}
             </div>
-            <span className="text-[11px] text-[#A89B80]">
-              {optoutNumber ? `무료수신거부 ${optoutNumber}` : "수신거부 번호 미등록 — 발신번호로 붙어요"}
+            <span className={`text-[11px] ${optoutAuto ? "font-semibold text-[#6B7B3A] dark:text-[#A8B87A]" : "text-[#A89B80]"}`}>
+              {optoutAuto
+                ? `(광고) 문자라 '무료수신거부 ${optoutNumber}' 가 맨 아래에 자동으로 붙어요`
+                : optoutNumber
+                  ? `무료수신거부 ${optoutNumber}`
+                  : "수신거부 번호 미등록 — 발신번호로 붙어요"}
             </span>
           </div>
         </div>

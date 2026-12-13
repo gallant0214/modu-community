@@ -14,6 +14,8 @@ export {
   SMS_NOT_READY_MESSAGE,
 } from "@/app/lib/crm-sms-availability";
 import { smsAllowedForCenter, SMS_NOT_READY_MESSAGE } from "@/app/lib/crm-sms-availability";
+import { applySmsOptout } from "@/app/lib/sms-optout";
+import { loadSmsOptoutNumber } from "@/app/lib/crm-sms-optout";
 
 export interface CrmSmsResult {
   ok: boolean;
@@ -106,9 +108,9 @@ export async function sendCrmSms(opts: {
   const receivers = Array.from(
     new Set(opts.receivers.map((r) => normalizePhone(String(r))).filter(Boolean))
   );
-  const msg = (opts.msg ?? "").trim();
+  const rawMsg = (opts.msg ?? "").trim();
   if (receivers.length === 0) return { ok: false, sent: 0, failed: 0, message: "수신번호가 없습니다" };
-  if (!msg) return { ok: false, sent: 0, failed: 0, message: "내용이 비어 있습니다" };
+  if (!rawMsg) return { ok: false, sent: 0, failed: 0, message: "내용이 비어 있습니다" };
   // 🚨 허용 센터가 아니면 여기서 끊는다 — CRM 문자 발송은 모두 이 함수를 지나므로
   //    새 기능이 가드를 빼먹어도 실제 발송은 막힌다.
   if (!smsAllowedForCenter(opts.centerId)) {
@@ -118,6 +120,8 @@ export async function sendCrmSms(opts: {
     return { ok: false, sent: 0, failed: receivers.length, message: "문자 발송 설정이 완료되지 않았습니다" };
   }
 
+  // 광고 문자((광고) 표기)면 센터의 무료수신거부 번호를 맨 아래에 붙인다
+  const msg = applySmsOptout(rawMsg, await loadSmsOptoutNumber(opts.centerId), opts.title);
   const msgType = inferMsgType(msg);
   const result = await smsSend({ receivers, msg, subject: opts.title, msgType });
 
@@ -180,9 +184,11 @@ export async function sendCrmSmsBatch(opts: {
   tag?: string;
 }): Promise<CrmSmsResult[]> {
   const fail = (n: number, message: string): CrmSmsResult => ({ ok: false, sent: 0, failed: n, message });
+  // 광고 문자((광고) 표기)면 센터의 무료수신거부 번호를 맨 아래에 붙인다
+  const optoutNumber = smsAllowedForCenter(opts.centerId) ? await loadSmsOptoutNumber(opts.centerId) : null;
   const prepared = opts.groups.map((g) => ({
     receivers: Array.from(new Set(g.receivers.map((r) => normalizePhone(String(r))).filter(Boolean))),
-    msg: (g.msg ?? "").trim(),
+    msg: applySmsOptout((g.msg ?? "").trim(), optoutNumber, opts.title),
     autoTriggerKey: g.autoTriggerKey ?? null,
   }));
   // 🚨 sendCrmSms 와 같은 가드 — 허용 센터가 아니면 여기서 끊는다

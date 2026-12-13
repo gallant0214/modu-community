@@ -7,6 +7,8 @@ import { loadPermissionsForContext } from "@/app/lib/crm-permissions";
 import { notifyMembersByIds } from "@/app/lib/member-notify";
 import { inferMsgType, normalizePhone, smsConfigured, smsSend } from "@/app/lib/sms-provider";
 import { logSmsSend } from "@/app/lib/crm-sms-log";
+import { applySmsOptout } from "@/app/lib/sms-optout";
+import { loadSmsOptoutNumber } from "@/app/lib/crm-sms-optout";
 
 /** 솔라피 1회 요청 수신자 상한 */
 const SMS_CHUNK = 1000;
@@ -250,19 +252,21 @@ export async function POST(request: Request) {
   let smsResult: { sent: number; failed: number; receivers: number } | null = null;
   if (wantsSms) {
     const receivers = await resolveSmsReceivers(ctx.centerId, memberIds);
-    const msgType = inferMsgType(bodyText);
+    // 광고 문자((광고) 표기)면 센터의 무료수신거부 번호를 문자에만 붙인다(앱 알림은 원문 그대로)
+    const smsText = applySmsOptout(bodyText, await loadSmsOptoutNumber(ctx.centerId), title);
+    const msgType = inferMsgType(smsText);
     let sent = 0;
     let failed = 0;
     for (let i = 0; i < receivers.length; i += SMS_CHUNK) {
       const chunk = receivers.slice(i, i + SMS_CHUNK);
-      const r = await smsSend({ receivers: chunk, msg: bodyText, subject: title || undefined, msgType });
+      const r = await smsSend({ receivers: chunk, msg: smsText, subject: title || undefined, msgType });
       sent += r.success;
       failed += r.failed + (r.ok ? 0 : chunk.length - r.success - r.failed);
       await logSmsSend({
         centerId: ctx.centerId,
         uid: ctx.uid,
         receivers: chunk,
-        msg: bodyText,
+        msg: smsText,
         msgType,
         title: title || undefined,
         testmode: false,

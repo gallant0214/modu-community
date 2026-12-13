@@ -8,6 +8,7 @@ import { formatPhone } from "../_components/crm-labels";
 import { AutoMessagesTab } from "./_auto-messages";
 import { SmsCostEstimate, SmsLengthBadge, SmsSendTab, smsLengthHint, useSmsPricing } from "./_sms-send";
 import { LMS_MAX_BYTES, smsByteLength, smsTypeFor } from "@/app/lib/sms-length";
+import { applySmsOptout, willAppendSmsOptout } from "@/app/lib/sms-optout";
 import { SmsLogsTab } from "./_sms-logs";
 
 type AudienceKind = "all" | "active" | "dormant" | "expiring" | "expired" | "unassigned" | "individual";
@@ -100,7 +101,10 @@ export default function CrmMessagesPage() {
   // 2번 발송 방법에 문자가 들어가 있는지 (단문/장문 표시용)
   const usesSms = channel !== "push" && !smsLocked;
   // 문자 1건 단가 — 문자를 고르면 한 번 불러온다(예상 요금 표시용)
-  const { prepaid: smsPrepaid, unitFor: smsUnitFor } = useSmsPricing(usesSms);
+  const { prepaid: smsPrepaid, unitFor: smsUnitFor, optoutNumber } = useSmsPricing(usesSms);
+  // 문자로 실제 나가는 내용 — 광고 문자((광고) 표기)면 무료수신거부 번호가 맨 아래에 자동으로 붙는다
+  const smsText = usesSms ? applySmsOptout(body.trim(), optoutNumber, title) : body.trim();
+  const optoutAuto = usesSms && willAppendSmsOptout(body.trim(), optoutNumber, title);
 
   // 수신자 확인 모달
   const [recipientModal, setRecipientModal] = useState<{
@@ -242,11 +246,11 @@ export default function CrmMessagesPage() {
     if (previewCount === 0) return setError("받을 회원이 없어요");
 
     const channels = channel === "both" ? ["push", "sms"] : [channel];
-    if (channels.includes("sms") && smsByteLength(body.trim()) > LMS_MAX_BYTES)
-      return setError(smsLengthHint(body.trim()));
-    const smsType = smsTypeFor(body.trim()) === "SMS" ? "SMS(단문)" : "LMS(장문)";
+    if (channels.includes("sms") && smsByteLength(smsText) > LMS_MAX_BYTES)
+      return setError(smsLengthHint(smsText));
+    const smsType = smsTypeFor(smsText) === "SMS" ? "SMS(단문)" : "LMS(장문)";
     const howLabel = channel === "push" ? "푸시" : channel === "sms" ? `문자 ${smsType}` : `푸시 + 문자 ${smsType}`;
-    const smsUnit = smsUnitFor(smsTypeFor(body.trim()));
+    const smsUnit = smsUnitFor(smsTypeFor(smsText));
     const smsCost = smsUnit != null && smsCount != null ? `\n문자 ${smsCount}건 · 예상 요금 ${Math.round(smsUnit * smsCount).toLocaleString()}원` : "";
     const warn = channels.includes("sms") ? `\n문자는 실제 발송되며 건당 요금이 부과됩니다.${smsCost}` : "";
     if (!window.confirm(`${previewCount ?? "?"}명에게 ${howLabel}로 발송할까요?${warn}`)) return;
@@ -589,17 +593,22 @@ export default function CrmMessagesPage() {
           // 문자로 보낼 때: 입력량에 따라 단문(SMS)/장문(LMS) 이 바로 바뀌어 보인다 — 서버 발송 유형과 같은 기준
           <div className="mt-1.5 space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <SmsLengthBadge text={body.trim()} />
+              <SmsLengthBadge text={smsText} />
               <span className="text-[11px] text-[#A89B80]">{body.length}/2000자</span>
             </div>
             <p
               className={`text-[11.5px] leading-relaxed ${
-                smsByteLength(body.trim()) > LMS_MAX_BYTES ? "text-red-600 dark:text-red-400" : "text-[#8C8270]"
+                smsByteLength(smsText) > LMS_MAX_BYTES ? "text-red-600 dark:text-red-400" : "text-[#8C8270]"
               }`}
             >
-              {body.trim() ? smsLengthHint(body.trim()) : "한글 45자(90byte)까지 단문(SMS), 넘으면 장문(LMS)으로 보내요."}
+              {body.trim() ? smsLengthHint(smsText) : "한글 45자(90byte)까지 단문(SMS), 넘으면 장문(LMS)으로 보내요."}
             </p>
-            {title.trim() && smsTypeFor(body.trim()) === "SMS" && (
+            {optoutAuto && (
+              <p className="text-[11.5px] font-semibold text-[#6B7B3A] dark:text-[#A8B87A]">
+                (광고) 문자라 &lsquo;무료수신거부 {optoutNumber}&rsquo; 가 문자 맨 아래에 자동으로 붙어요.
+              </p>
+            )}
+            {title.trim() && smsTypeFor(smsText) === "SMS" && (
               <p className="text-[11.5px] text-[#8C8270]">
                 단문(SMS)에는 제목이 붙지 않고 내용만 보내요.{channel === "both" ? " 제목은 앱 알림에만 쓰여요." : ""}
               </p>
@@ -625,8 +634,8 @@ export default function CrmMessagesPage() {
         <div className="mb-2 ml-auto w-full sm:max-w-sm">
           <SmsCostEstimate
             count={smsCount}
-            msgType={smsTypeFor(body.trim())}
-            unitPrice={smsUnitFor(smsTypeFor(body.trim()))}
+            msgType={smsTypeFor(smsText)}
+            unitPrice={smsUnitFor(smsTypeFor(smsText))}
             prepaid={smsPrepaid}
             note={smsCount != null && previewCount != null && smsCount < previewCount ? "연락처 있는 회원만" : undefined}
           />

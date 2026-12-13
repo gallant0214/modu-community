@@ -1,4 +1,6 @@
 import { errDetail } from "@/app/lib/api-error";
+import { applySmsOptout } from "@/app/lib/sms-optout";
+import { loadSmsOptoutNumber } from "@/app/lib/crm-sms-optout";
 import { NextResponse, after } from "next/server";
 import { SMS_NOT_READY_MESSAGE, smsAllowedForCenter } from "@/app/lib/crm-sms-availability";
 import { supabase } from "@/app/lib/supabase";
@@ -279,6 +281,8 @@ export async function POST(request: Request) {
   if (wantsSms) {
     const items: { to: string; text: string }[] = [];
     const seen = new Set<string>();
+    // 광고 문자((광고) 표기)면 센터의 무료수신거부 번호를 맨 아래에 붙인다
+    const optoutNumber = await loadSmsOptoutNumber(ctx.centerId);
     for (let i = 0; i < sendIdsList.length; i += 500) {
       const { data } = await supabase
         .from("crm_members")
@@ -287,8 +291,9 @@ export async function POST(request: Request) {
         .in("id", sendIdsList.slice(i, i + 500));
       for (const r of (data ?? []) as { id: number; phone: string | null }[]) {
         const to = normalizePhone(String(r.phone ?? ""));
-        const text = messages.get(r.id);
-        if (!to || !text) continue;
+        const rawText = messages.get(r.id);
+        if (!to || !rawText) continue;
+        const text = applySmsOptout(rawText, optoutNumber);
         const key = `${to}\n${text}`;
         if (seen.has(key)) continue;
         seen.add(key);

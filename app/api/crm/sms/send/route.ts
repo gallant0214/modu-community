@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { applySmsOptout } from "@/app/lib/sms-optout";
+import { loadSmsOptoutNumber } from "@/app/lib/crm-sms-optout";
 import { SMS_NOT_READY_MESSAGE, smsAllowedForCenter } from "@/app/lib/crm-sms-availability";
 import { requireCrmContext, isCrmError } from "@/app/lib/crm-auth";
 import { loadPermissionsForContext } from "@/app/lib/crm-permissions";
@@ -66,8 +68,9 @@ export async function POST(request: Request) {
   const receivers = Array.isArray(body.receivers)
     ? Array.from(new Set(body.receivers.map((r) => normalizePhone(String(r))).filter(Boolean)))
     : [];
-  const msg = (body.msg ?? "").trim();
   const title = (body.title ?? "").trim() || undefined;
+  // 광고 문자((광고) 표기)면 센터의 무료수신거부 번호를 맨 아래에 붙인다
+  const msg = applySmsOptout((body.msg ?? "").trim(), await loadSmsOptoutNumber(ctx.centerId), title);
   const testmode = body.testmode !== false; // 기본 검증(안전). 실제 발송은 명시적으로 false.
   const testSend = body.test_send === true;
 

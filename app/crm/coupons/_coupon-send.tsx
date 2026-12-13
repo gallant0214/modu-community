@@ -21,6 +21,7 @@ import { MESSAGE_VARIABLES, smsByteLength, smsKind } from "@/app/lib/auto-messag
 // 미리보기는 발송 서버와 같은 쿠폰 치환 함수를 쓴다(문구가 어긋나지 않게)
 import { fillCouponVars, fmtExpiry } from "@/app/lib/crm-auto-coupon-vars";
 import { smsTypeFor } from "@/app/lib/sms-length";
+import { applySmsOptout, willAppendSmsOptout } from "@/app/lib/sms-optout";
 import { SmsCostEstimate, useSmsPricing } from "../messages/_sms-send";
 import type { CouponRow } from "./_coupon-list";
 import { EmptyBox, Section, authedFetch, formatYmd, primaryBtn } from "./_shared";
@@ -421,9 +422,11 @@ export function CouponSendTab({
 
   // 예상 문자 요금 — 문자가 나갈 회원 = 보낼 명단 중 연락처 있고, 1인 1장으로 건너뛰지 않는 회원
   const smsOn = sms && smsAllowed;
-  const { prepaid: smsPrepaid, unitFor: smsUnitFor } = useSmsPricing(smsOn);
+  const { prepaid: smsPrepaid, unitFor: smsUnitFor, optoutNumber } = useSmsPricing(smsOn);
   const smsTargetCount = sendTargets.filter((m) => !m.alreadyHas && (m.phone ?? "").replace(/\D/g, "")).length;
-  const smsMsgType = smsTypeFor(previewBody || message.trim());
+  // 광고 문자((광고) 표기)면 무료수신거부 번호가 자동으로 붙는다 — 붙은 내용 기준으로 유형을 센다
+  const smsMsgType = smsTypeFor(applySmsOptout(previewBody || message.trim(), optoutNumber));
+  const optoutAuto = smsOn && willAppendSmsOptout(previewBody || message.trim(), optoutNumber);
   const smsUnit = smsUnitFor(smsMsgType);
 
   const send = async () => {
@@ -893,6 +896,11 @@ export function CouponSendTab({
 
       {smsOn && sendTargets.length > 0 && (
         <div className="w-full sm:max-w-sm">
+          {optoutAuto && (
+            <p className="mb-1 text-[11.5px] font-semibold text-[#6B7B3A] dark:text-[#A8B87A]">
+              (광고) 문자라 &lsquo;무료수신거부 {optoutNumber}&rsquo; 가 문자 맨 아래에 자동으로 붙어요.
+            </p>
+          )}
           <SmsCostEstimate
             count={smsTargetCount}
             msgType={smsMsgType}
