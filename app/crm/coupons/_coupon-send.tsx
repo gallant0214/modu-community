@@ -20,6 +20,8 @@ import {
 import { MESSAGE_VARIABLES, smsByteLength, smsKind } from "@/app/lib/auto-message-triggers";
 // 미리보기는 발송 서버와 같은 쿠폰 치환 함수를 쓴다(문구가 어긋나지 않게)
 import { fillCouponVars, fmtExpiry } from "@/app/lib/crm-auto-coupon-vars";
+import { smsTypeFor } from "@/app/lib/sms-length";
+import { SmsCostEstimate, useSmsPricing } from "../messages/_sms-send";
 import type { CouponRow } from "./_coupon-list";
 import { EmptyBox, Section, authedFetch, formatYmd, primaryBtn } from "./_shared";
 
@@ -417,6 +419,13 @@ export function CouponSendTab({
 
   const channelsLabel = push && sms ? "앱 알림 + 문자" : push ? "앱 알림" : sms ? "문자" : "알림 없이 쿠폰함에만 발급";
 
+  // 예상 문자 요금 — 문자가 나갈 회원 = 보낼 명단 중 연락처 있고, 1인 1장으로 건너뛰지 않는 회원
+  const smsOn = sms && smsAllowed;
+  const { prepaid: smsPrepaid, unitFor: smsUnitFor } = useSmsPricing(smsOn);
+  const smsTargetCount = sendTargets.filter((m) => !m.alreadyHas && (m.phone ?? "").replace(/\D/g, "")).length;
+  const smsMsgType = smsTypeFor(previewBody || message.trim());
+  const smsUnit = smsUnitFor(smsMsgType);
+
   const send = async () => {
     if (!coupon) return;
     if (audience === "individual" && selected.length === 0) return alert("회원을 선택해 주세요");
@@ -426,7 +435,9 @@ export function CouponSendTab({
     const n = sendTargets.length;
     if (n === 0) return alert("보낼 회원이 없어요. 명단에서 한 명 이상 선택해 주세요.");
     if ((push || sms) && !message.trim()) return alert("안내 문구를 입력해 주세요");
-    if (!confirm(`'${coupon.name}' 쿠폰을 ${n.toLocaleString()}명에게 발급할까요?\n발송 방법: ${channelsLabel}${sms ? "\n※ 문자는 건당 요금이 발생해요" : ""}`))
+    const smsCostLine =
+      smsOn && smsUnit != null ? `\n문자 ${smsTargetCount}건 · 예상 요금 ${Math.round(smsUnit * smsTargetCount).toLocaleString()}원` : "";
+    if (!confirm(`'${coupon.name}' 쿠폰을 ${n.toLocaleString()}명에게 발급할까요?\n발송 방법: ${channelsLabel}${sms ? `\n※ 문자는 건당 요금이 발생해요${smsCostLine}` : ""}`))
       return;
     setSending(true);
     setResult("");
@@ -880,6 +891,17 @@ export function CouponSendTab({
         )}
       </Section>
 
+      {smsOn && sendTargets.length > 0 && (
+        <div className="w-full sm:max-w-sm">
+          <SmsCostEstimate
+            count={smsTargetCount}
+            msgType={smsMsgType}
+            unitPrice={smsUnit}
+            prepaid={smsPrepaid}
+            note={smsTargetCount < sendTargets.length ? "연락처 있는 회원만" : undefined}
+          />
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"

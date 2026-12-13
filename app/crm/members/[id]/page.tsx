@@ -1,6 +1,8 @@
 "use client";
 
 import { Children, isValidElement, useCallback, useEffect, useRef, useState } from "react";
+import { smsTypeFor } from "@/app/lib/sms-length";
+import { SmsCostEstimate, useSmsPricing } from "../../messages/_sms-send";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/app/components/auth-provider";
@@ -1462,6 +1464,9 @@ function MemberMessageButton({
 
   const smsLocked = centerId !== null && centerId !== 1;
   const smsAvailable = !smsLocked && !!memberPhone;
+  // 예상 문자 요금 — 문자를 고르면 1건 단가를 한 번 불러온다
+  const smsOn = open && channel === "sms" && smsAvailable;
+  const { prepaid: smsPrepaid, unitFor: smsUnitFor } = useSmsPricing(smsOn);
 
   const loadPhrases = useCallback(async () => {
     try {
@@ -1765,6 +1770,15 @@ function MemberMessageButton({
             >
               {result.text}
             </div>
+          )}
+
+          {smsOn && text.trim() && (
+            <SmsCostEstimate
+              count={1}
+              msgType={smsTypeFor(text.trim())}
+              unitPrice={smsUnitFor(smsTypeFor(text.trim()))}
+              prepaid={smsPrepaid}
+            />
           )}
 
           <div className="flex gap-2 pt-1">

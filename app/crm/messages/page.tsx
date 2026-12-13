@@ -6,7 +6,7 @@ import { useAuth } from "@/app/components/auth-provider";
 import { crmInputClass, CrmModal } from "../_components/crm-modal";
 import { formatPhone } from "../_components/crm-labels";
 import { AutoMessagesTab } from "./_auto-messages";
-import { SmsCostEstimate, SmsLengthBadge, SmsSendTab, smsLengthHint } from "./_sms-send";
+import { SmsCostEstimate, SmsLengthBadge, SmsSendTab, smsLengthHint, useSmsPricing } from "./_sms-send";
 import { LMS_MAX_BYTES, smsByteLength, smsTypeFor } from "@/app/lib/sms-length";
 import { SmsLogsTab } from "./_sms-logs";
 
@@ -64,9 +64,6 @@ export default function CrmMessagesPage() {
   const [previewCount, setPreviewCount] = useState<number | null>(null);
   /** 문자가 실제로 나갈 번호 수(연락처 있는 회원, 같은 번호 1번) — 예상 요금 계산용 */
   const [smsCount, setSmsCount] = useState<number | null>(null);
-  /** 문자 1건 단가(원) — /api/crm/sms/remain. 없으면 금액 대신 '—' */
-  const [smsPricing, setSmsPricing] = useState<{ sms: number; lms: number } | null>(null);
-  const [smsPrepaid, setSmsPrepaid] = useState(false);
   /** 발송 수단 — 푸시(앱 알림) / 문자 / 둘 다 */
   const [channel, setChannel] = useState<"push" | "sms" | "both">("push");
   const [sending, setSending] = useState(false);
@@ -102,6 +99,8 @@ export default function CrmMessagesPage() {
   const smsLocked = !smsAllowedForCenter(centerId);
   // 2번 발송 방법에 문자가 들어가 있는지 (단문/장문 표시용)
   const usesSms = channel !== "push" && !smsLocked;
+  // 문자 1건 단가 — 문자를 고르면 한 번 불러온다(예상 요금 표시용)
+  const { prepaid: smsPrepaid, unitFor: smsUnitFor } = useSmsPricing(usesSms);
 
   // 수신자 확인 모달
   const [recipientModal, setRecipientModal] = useState<{
@@ -185,26 +184,6 @@ export default function CrmMessagesPage() {
     }
   }, [audience, selectedMembers, withinDays, inactiveDays, usesSms, getIdToken]);
 
-  // 문자를 고르면 1건 단가를 한 번 불러온다(예상 요금 표시용)
-  useEffect(() => {
-    if (!usesSms || smsPricing) return;
-    (async () => {
-      try {
-        const token = await getIdToken();
-        if (!token) return;
-        const res = await fetch("/api/crm/sms/remain", {
-          headers: { authorization: `Bearer ${token}` },
-          cache: "no-store",
-        });
-        const data = await res.json().catch(() => null);
-        if (data?.pricing) setSmsPricing({ sms: Number(data.pricing.sms), lms: Number(data.pricing.lms) });
-        setSmsPrepaid(data?.prepaid !== false && data?.provider !== "sens");
-      } catch {
-        /* 단가를 못 불러오면 금액 칸만 '—' */
-      }
-    })();
-  }, [usesSms, smsPricing, getIdToken]);
-
   useEffect(() => {
     refreshPreview();
   }, [refreshPreview]);
@@ -267,7 +246,7 @@ export default function CrmMessagesPage() {
       return setError(smsLengthHint(body.trim()));
     const smsType = smsTypeFor(body.trim()) === "SMS" ? "SMS(단문)" : "LMS(장문)";
     const howLabel = channel === "push" ? "푸시" : channel === "sms" ? `문자 ${smsType}` : `푸시 + 문자 ${smsType}`;
-    const smsUnit = smsPricing ? (smsTypeFor(body.trim()) === "SMS" ? smsPricing.sms : smsPricing.lms) : null;
+    const smsUnit = smsUnitFor(smsTypeFor(body.trim()));
     const smsCost = smsUnit != null && smsCount != null ? `\n문자 ${smsCount}건 · 예상 요금 ${Math.round(smsUnit * smsCount).toLocaleString()}원` : "";
     const warn = channels.includes("sms") ? `\n문자는 실제 발송되며 건당 요금이 부과됩니다.${smsCost}` : "";
     if (!window.confirm(`${previewCount ?? "?"}명에게 ${howLabel}로 발송할까요?${warn}`)) return;
@@ -647,7 +626,7 @@ export default function CrmMessagesPage() {
           <SmsCostEstimate
             count={smsCount}
             msgType={smsTypeFor(body.trim())}
-            unitPrice={smsPricing ? (smsTypeFor(body.trim()) === "SMS" ? smsPricing.sms : smsPricing.lms) : null}
+            unitPrice={smsUnitFor(smsTypeFor(body.trim()))}
             prepaid={smsPrepaid}
             note={smsCount != null && previewCount != null && smsCount < previewCount ? "연락처 있는 회원만" : undefined}
           />

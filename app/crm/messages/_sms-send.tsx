@@ -131,6 +131,50 @@ function Panel({
 }
 
 /**
+ * 문자 1건 단가 — /api/crm/sms/remain 을 enabled 가 처음 true 가 될 때 한 번 부른다.
+ * 쿠폰 발송·회원 상세·메세지 전송 화면이 같이 쓴다. 못 불러오면 pricing=null(금액 칸 '—').
+ */
+export function useSmsPricing(enabled: boolean): {
+  pricing: { sms: number; lms: number } | null;
+  prepaid: boolean;
+  unitFor: (type: "SMS" | "LMS") => number | null;
+} {
+  const { getIdToken } = useAuth();
+  const [pricing, setPricing] = useState<{ sms: number; lms: number } | null>(null);
+  const [prepaid, setPrepaid] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (!enabled || loaded) return;
+    let alive = true;
+    (async () => {
+      try {
+        const token = await getIdToken();
+        if (!token) return;
+        const res = await fetch("/api/crm/sms/remain", {
+          headers: { authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        const data = await res.json().catch(() => null);
+        if (!alive) return;
+        if (data?.pricing) setPricing({ sms: Number(data.pricing.sms), lms: Number(data.pricing.lms) });
+        setPrepaid(data?.prepaid === true);
+        setLoaded(true);
+      } catch {
+        /* 단가를 못 불러오면 금액 칸만 '—' */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [enabled, loaded, getIdToken]);
+  const unitFor = useCallback(
+    (type: "SMS" | "LMS") => (pricing ? (type === "SMS" ? pricing.sms : pricing.lms) : null),
+    [pricing]
+  );
+  return { pricing, prepaid, unitFor };
+}
+
+/**
  * 전송 버튼 바로 위에 두는 '예상 문자 요금' — 문자가 나갈 번호 수 × 유형별 1건 단가.
  * unitPrice 가 없으면(단가 미등록) 인원·유형만 보여준다.
  */
