@@ -249,20 +249,7 @@ export async function POST(request: Request) {
   // 솔라피 1회 상한(1,000명)에 맞춰 나눠 보내고 건수를 합산해 돌려준다.
   let smsResult: { sent: number; failed: number; receivers: number } | null = null;
   if (wantsSms) {
-    const phones: string[] = [];
-    const ID_CHUNK = 500;
-    for (let i = 0; i < memberIds.length; i += ID_CHUNK) {
-      const { data } = await supabase
-        .from("crm_members")
-        .select("phone")
-        .eq("center_id", ctx.centerId)
-        .in("id", memberIds.slice(i, i + ID_CHUNK));
-      for (const r of data ?? []) {
-        const p = normalizePhone(String((r as { phone?: string | null }).phone ?? ""));
-        if (p) phones.push(p);
-      }
-    }
-    const receivers = Array.from(new Set(phones));
+    const receivers = await resolveSmsReceivers(ctx.centerId, memberIds);
     const msgType = inferMsgType(bodyText);
     let sent = 0;
     let failed = 0;
@@ -302,6 +289,27 @@ export async function POST(request: Request) {
  * audience_kind 별 회원 ID 목록 계산.
  * 오늘 KST 기준 만료일 비교.
  */
+/**
+ * 문자 수신번호 — 대상 회원 중 연락처 있는 사람만, 같은 번호는 1번(숫자만).
+ * 실제 발송과 미리보기(예상 요금)가 같은 함수를 써야 인원이 어긋나지 않는다.
+ */
+export async function resolveSmsReceivers(centerId: number, memberIds: number[]): Promise<string[]> {
+  const phones = new Set<string>();
+  const ID_CHUNK = 500;
+  for (let i = 0; i < memberIds.length; i += ID_CHUNK) {
+    const { data } = await supabase
+      .from("crm_members")
+      .select("phone")
+      .eq("center_id", centerId)
+      .in("id", memberIds.slice(i, i + ID_CHUNK));
+    for (const r of data ?? []) {
+      const p = normalizePhone(String((r as { phone?: string | null }).phone ?? ""));
+      if (p) phones.add(p);
+    }
+  }
+  return Array.from(phones);
+}
+
 export async function resolveAudience(
   centerId: number,
   kind: string,

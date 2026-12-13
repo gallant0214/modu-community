@@ -130,6 +130,44 @@ function Panel({
   );
 }
 
+/**
+ * 전송 버튼 바로 위에 두는 '예상 문자 요금' — 문자가 나갈 번호 수 × 유형별 1건 단가.
+ * unitPrice 가 없으면(단가 미등록) 인원·유형만 보여준다.
+ */
+export function SmsCostEstimate({
+  count,
+  msgType,
+  unitPrice,
+  prepaid,
+  note,
+}: {
+  /** 문자가 실제로 나갈 번호 수(null = 세는 중) */
+  count: number | null;
+  msgType: "SMS" | "LMS";
+  unitPrice: number | null;
+  prepaid: boolean;
+  /** 인원 옆에 붙일 설명(예: 연락처 있는 회원만) */
+  note?: string;
+}) {
+  const total = unitPrice != null && count != null ? unitPrice * count : null;
+  return (
+    <div className="rounded-lg border border-[#E5C07B]/60 bg-[#FBF3DE] px-3 py-2 dark:border-amber-700/50 dark:bg-amber-950/25">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[12.5px] font-semibold text-[#6B5D47] dark:text-zinc-300">예상 문자 요금</span>
+        <span className="text-[16px] font-bold text-[#B4472A] dark:text-amber-300">
+          {count == null ? "계산 중…" : total != null ? `${Math.round(total).toLocaleString()}원` : "—"}
+        </span>
+      </div>
+      <div className="mt-0.5 text-right text-[11px] text-[#A89B80]">
+        {msgType === "SMS" ? "단문(SMS)" : "장문(LMS)"}
+        {unitPrice != null ? ` ${unitPrice.toLocaleString()}원` : ""} × {count ?? "…"}명
+        {note ? ` · ${note}` : ""}
+        {unitPrice != null ? (prepaid ? " · 캐시 차감" : " · 월 후불") : " · 단가 정보 없음"}
+      </div>
+    </div>
+  );
+}
+
 export function SmsSendTab() {
   const { getIdToken } = useAuth();
   const [remain, setRemain] = useState<{ balance: number; point: number } | null>(null);
@@ -387,7 +425,7 @@ export function SmsSendTab() {
         }`
       : scheduled
         ? `${scheduleLabel(scheduled)}에 예약 발송됩니다.\n${allNumbers.length}명에게 ${typeLabel} 발송(과금).${
-            estimatedCost != null ? `\n예상 지출 ${estimatedCost.toLocaleString()}원 (발송 시각에 캐시에서 빠져요)` : ""
+            estimatedCost != null ? `\n예상 지출 ${estimatedCost.toLocaleString()}원${prepaid ? " (발송 시각에 캐시에서 빠져요)" : ""}` : ""
           }\n발송 시각 전까지 '전송 로그'에서 취소할 수 있어요.`
         : `실제로 문자가 발송됩니다.\n${allNumbers.length}명에게 ${typeLabel} 발송(과금).${
             estimatedCost != null ? `\n예상 지출 ${estimatedCost.toLocaleString()}원` : ""
@@ -794,10 +832,15 @@ export function SmsSendTab() {
                 )
               )}
               <p className="text-[11px] leading-relaxed text-[#A89B80]">
-                요금은 발송 시각에 캐시에서 빠져요. 그때 잔액이 부족하면 발송되지 않으니 미리 충전해 두세요. 예약은 &lsquo;전송
-                로그&rsquo;에서 발송 전까지 취소할 수 있어요.
+                {prepaid
+                  ? "요금은 발송 시각에 캐시에서 빠져요. 그때 잔액이 부족하면 발송되지 않으니 미리 충전해 두세요. "
+                  : ""}
+                예약은 &lsquo;전송 로그&rsquo;에서 발송 전까지 취소할 수 있어요.
               </p>
             </div>
+          )}
+          {allNumbers.length > 0 && (
+            <SmsCostEstimate count={allNumbers.length} msgType={msgType} unitPrice={unitPrice} prepaid={prepaid} />
           )}
           <button
             type="button"
