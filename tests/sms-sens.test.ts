@@ -16,6 +16,10 @@ describe("SENS 이모지 걸러내기 (EUC-KR 미지원 문자가 있으면 문�
     expect(stripUnsupportedForSens("★이벤트★ ※안내 ☎053-755-4455 ♥")).toBe("★이벤트★ ※안내 ☎053-755-4455 ♥");
   });
 
+  it("▶◀ 는 이모지로도 분류되지만 EUC-KR 글자라 남긴다 (쿠폰 안내 '▶ 쿠폰명')", () => {
+    expect(stripUnsupportedForSens("▶ 재등록 20% 할인권\n◀ 이전")).toBe("▶ 재등록 20% 할인권\n◀ 이전");
+  });
+
   it("줄바꿈은 유지하고 이모지 지운 줄 끝 공백만 정리", () => {
     expect(stripUnsupportedForSens("첫 줄 🎉\n둘째 줄")).toBe("첫 줄\n둘째 줄");
   });

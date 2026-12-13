@@ -51,7 +51,8 @@ function headers(method: string, uri: string, withBody: boolean): Record<string,
 }
 
 /** EUC-KR 에 있는 기호 — 이모지 판정에 걸리지만 그대로 보내도 되는 것들 */
-const EUCKR_SAFE_SYMBOLS = new Set(Array.from("★☆♥♡♠♤♣♧◆◇■□▲△▼▽●○◎※☎☏♨☜☞↑↓←→♪♬"));
+// ▶◀ 는 유니코드가 이모지로도 분류하지만 EUC-KR(0xA2BA·0xA2B8)에 있는 글자다 — 쿠폰 안내 문구(▶ 쿠폰명)에 쓴다
+const EUCKR_SAFE_SYMBOLS = new Set(Array.from("★☆♥♡♠♤♣♧◆◇■□▲△▼▽▶◀●○◎※☎☏♨☜☞↑↓←→♪♬"));
 
 /**
  * SENS 가 받을 수 없는 이모지를 걷어낸다(🎉🎁✅ 등). 그대로 두면 **문자 전체가 발송 실패**한다.
