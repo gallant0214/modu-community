@@ -180,6 +180,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     items: [
       { key: "messages.send", label: "회원에게 문자·알림 직접 보내기", defaults: D_MGR },
       { key: "messages.auto_edit", label: "자동 메세지(자동 발송) 설정 관리", defaults: D_ADMIN },
+      { key: "messages.optout_edit", label: "무료수신거부 번호 수정", defaults: D_ADMIN },
     ],
   },
   {

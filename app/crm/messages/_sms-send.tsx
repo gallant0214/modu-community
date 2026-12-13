@@ -299,6 +299,58 @@ export function SmsSendTab() {
   // 캐시 부족 안내 창 — 필요 금액·현재 잔액
   const [cashShort, setCashShort] = useState<null | { need: number; balance: number; scheduled: boolean }>(null);
 
+  // 센터의 무료수신거부 번호(080-…) — [+ 무료수신거부 번호] 버튼이 붙이는 값. 수정은 직급권한 '무료수신거부 번호 수정'
+  const [optoutNumber, setOptoutNumber] = useState<string | null>(null);
+  const [canEditOptout, setCanEditOptout] = useState(false);
+  /** 수정 창에 입력 중인 값(null = 창 닫힘) */
+  const [optoutDraft, setOptoutDraft] = useState<string | null>(null);
+  const [optoutSaving, setOptoutSaving] = useState(false);
+  const [optoutError, setOptoutError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const token = await getIdToken();
+        if (!token) return;
+        const res = await fetch("/api/crm/sms/optout", {
+          headers: { authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        if (!res.ok || !alive) return;
+        const data = await res.json();
+        setOptoutNumber(typeof data?.number === "string" && data.number ? data.number : null);
+        setCanEditOptout(data?.can_edit === true);
+      } catch {
+        /* 못 불러오면 버튼은 발신번호로 대신한다 */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [getIdToken]);
+
+  const saveOptout = async () => {
+    if (optoutDraft === null || optoutSaving) return;
+    setOptoutSaving(true);
+    setOptoutError("");
+    try {
+      const token = await getIdToken();
+      const res = await fetch("/api/crm/sms/optout", {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ number: optoutDraft }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || "저장하지 못했어요");
+      setOptoutNumber(typeof data?.number === "string" && data.number ? data.number : null);
+      setOptoutDraft(null);
+    } catch (e) {
+      setOptoutError(e instanceof Error ? e.message : "네트워크 오류");
+    } finally {
+      setOptoutSaving(false);
+    }
+  };
+
   /** 잔액을 새로 불러온다. 캐시 잔액(원)을 돌려준다 — 못 불러오면 null */
   const loadRemain = useCallback(async (): Promise<number | null> => {
     try {
@@ -522,9 +574,9 @@ export function SmsSendTab() {
     }
   };
 
-  // 무료수신거부 문구를 내용 맨 아래에 자동 추가(중복 방지). 별도 080 번호 미설정 → 발신번호 사용.
+  // 무료수신거부 번호를 내용 맨 아래에 자동 추가(중복 방지). 센터에 080 번호가 없으면 발신번호 사용.
   const appendOptout = () => {
-    const optout = formatPhone(sender) || "발신번호로 문의";
+    const optout = optoutNumber || formatPhone(sender) || "발신번호로 문의";
     setMsg((prev) => {
       if (prev.includes("무료수신거부")) return prev;
       const base = prev.replace(/\s+$/, "");
@@ -697,13 +749,33 @@ export function SmsSendTab() {
           <p className={`text-[11.5px] leading-relaxed ${tooLong ? "text-red-600 dark:text-red-400" : "text-[#8C8270]"}`}>
             {sendText ? smsLengthHint(sendText) : "한글 45자(90byte)까지 단문(SMS), 넘으면 장문(LMS)으로 보내요."}
           </p>
-          <button
-            type="button"
-            onClick={appendOptout}
-            className="px-2.5 py-1 rounded-lg text-[12px] font-semibold text-[#6B5D47] dark:text-zinc-300 bg-[#F0EAD9] dark:bg-zinc-800 hover:bg-[#E8E0D0]"
-          >
-            + 무료수신거부 문구
-          </button>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={appendOptout}
+                title={optoutNumber ? `내용 맨 아래에 '무료수신거부 ${optoutNumber}' 를 붙여요` : undefined}
+                className="px-2.5 py-1 rounded-lg text-[12px] font-semibold text-[#6B5D47] dark:text-zinc-300 bg-[#F0EAD9] dark:bg-zinc-800 hover:bg-[#E8E0D0]"
+              >
+                + 무료수신거부 번호
+              </button>
+              {canEditOptout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOptoutError("");
+                    setOptoutDraft(optoutNumber ?? "");
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-[#E8E0D0] text-[12px] font-semibold text-[#6B5D47] hover:bg-[#F5F0E5] dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                >
+                  수정
+                </button>
+              )}
+            </div>
+            <span className="text-[11px] text-[#A89B80]">
+              {optoutNumber ? `무료수신거부 ${optoutNumber}` : "수신거부 번호 미등록 — 발신번호로 붙어요"}
+            </span>
+          </div>
         </div>
       </div>
           </Panel>
@@ -795,7 +867,7 @@ export function SmsSendTab() {
             </ul>
             <pre className="mt-3 whitespace-pre-wrap rounded-lg border border-[#E8E0D0] bg-white/70 px-3 py-2 font-sans text-[12px] leading-relaxed text-[#3A342A] dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-200">{`(광고) 업체명 봄맞이 이벤트
 전 품목 20% 할인 혜택을 드립니다.
-무료수신거부 080-500-4233`}</pre>
+무료수신거부 ${optoutNumber ?? "080-000-0000"}`}</pre>
           </details>
 
           <div className="rounded-xl border border-[#E8E0D0] bg-[#FEFCF7] p-4 dark:border-zinc-800 dark:bg-zinc-900">
@@ -944,6 +1016,46 @@ export function SmsSendTab() {
       </div>
         </aside>
       </div>
+
+      <CrmModal open={optoutDraft !== null} onClose={() => setOptoutDraft(null)} title="무료수신거부 번호 수정" size="sm">
+        {optoutDraft !== null && (
+          <div className="space-y-3">
+            <p className="text-[12.5px] leading-relaxed text-[#6B5D47] dark:text-zinc-300">
+              광고 문자 맨 아래에 붙는 번호예요. [+ 무료수신거부 번호] 를 누르면 이 번호가 들어가요.
+            </p>
+            <input
+              type="tel"
+              inputMode="numeric"
+              value={optoutDraft}
+              onChange={(e) => setOptoutDraft(formatPhone(e.target.value))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") saveOptout();
+              }}
+              placeholder="080-000-0000"
+              autoFocus
+              className={inputCls}
+            />
+            {optoutError && <p className="text-[12px] text-red-600 dark:text-red-400">{optoutError}</p>}
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setOptoutDraft(null)}
+                className="flex-1 rounded-lg border border-[#E8E0D0] px-4 py-2.5 text-[13px] font-semibold text-[#3A342A] hover:bg-[#F5F0E5] dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={saveOptout}
+                disabled={optoutSaving}
+                className="flex-1 rounded-lg bg-[#6B7B3A] px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-[#5a6932] disabled:opacity-50"
+              >
+                {optoutSaving ? "저장 중…" : "저장"}
+              </button>
+            </div>
+          </div>
+        )}
+      </CrmModal>
 
       <CrmModal open={!!cashShort} onClose={() => setCashShort(null)} title="캐시가 부족해요" size="sm">
         {cashShort && (

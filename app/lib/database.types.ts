@@ -1304,6 +1304,7 @@ export type Database = {
           refund_policy: string | null
           shop_slug: string | null
           pg_enabled: boolean
+          sms_optout_number: string | null
           created_at: string
           updated_at: string
           lat: number | null
@@ -1344,6 +1345,7 @@ export type Database = {
           refund_policy?: string | null
           shop_slug?: string | null
           pg_enabled?: boolean
+          sms_optout_number?: string | null
           created_at?: string
           updated_at?: string
           lat?: number | null
@@ -1384,6 +1386,7 @@ export type Database = {
           refund_policy?: string | null
           shop_slug?: string | null
           pg_enabled?: boolean
+          sms_optout_number?: string | null
           created_at?: string
           updated_at?: string
           lat?: number | null
