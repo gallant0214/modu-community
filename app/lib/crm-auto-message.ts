@@ -1,7 +1,7 @@
 import { supabase } from "@/app/lib/supabase";
 import { SMS_NOT_READY_MESSAGE } from "@/app/lib/crm-sms-availability";
 import {
-  sendCrmSms,
+  sendCrmSmsBatch,
   loadMemberPhones,
   loadPushableMembers,
   smsAllowedForCenter,
@@ -44,7 +44,17 @@ export interface DispatchResult {
   sms: { sent: number; failed: number; message: string };
   /** optedOut: 회원앱에서 '센터 메세지 알림'을 끈 회원이라 푸시를 보내지 않은 건수 */
   push: { sent: number; failed: number; optedOut: number };
+  /**
+   * 마감 시각(deadline)에 걸려 **시도조차 못 한** 대기열 id. pending 으로 남아 있다.
+   * 크론은 이 건을 failed 로 닫지 않고 다음 시간 실행에서 이어 보낸다.
+   */
+  skippedIds: number[];
 }
+
+/** 앱 푸시 동시 발송 수 — 회원별로 한 건씩이라 순서대로 보내면 수백 건에서 분 단위가 걸린다 */
+const PUSH_CONCURRENCY = 5;
+/** 문자 한 번에 싣는 수신자 수 — 이만큼 보낼 때마다 대기열에 '보냄'을 바로 적는다 */
+const SMS_BATCH_RECEIVERS = 100;
 
 /**
  * 회원앱에서 '센터 메세지 알림'을 끈 회원(notify_center_messages=false) 집합.
@@ -72,6 +82,10 @@ export function kstToday(): string {
 /**
  * 대기열 행들을 채널에 맞춰 실제 발송하고, 한 채널이라도 성공한 행을 sent 로 마킹한다.
  * 전부 실패한 행은 pending 으로 남겨 다음 실행 때 재시도된다.
+ *
+ * 🚨 '보냄' 표시는 **보낼 때마다 바로** 적는다(끝에 몰아서 적지 않는다).
+ *   2026-11-30 크론이 문자 250건을 보낸 뒤 시간 제한으로 죽었는데, 표시를 끝에 몰아 적던 탓에
+ *   393건이 전부 '대기 중'으로 남아 누가 받았는지 대기열로는 알 수 없었다.
  */
 export async function dispatchQueued(opts: {
   centerId: number;
@@ -80,12 +94,24 @@ export async function dispatchQueued(opts: {
   rows: QueuedRow[];
   /** 문자 발송 허용 여부(권한·센터 잠금). false 면 문자는 건너뛰고 사유만 남긴다. */
   smsAllowed: boolean;
+  /** 이 시각(ms)을 넘기면 남은 건은 보내지 않고 skippedIds 로 돌려준다 — 크론 시간 제한 대비 */
+  deadline?: number;
 }): Promise<DispatchResult> {
   const result: DispatchResult = {
     sms: { sent: 0, failed: 0, message: "" },
     push: { sent: 0, failed: 0, optedOut: 0 },
+    skippedIds: [],
   };
-  const targets = opts.rows.filter((r) =>
+  const pastDeadline = () => typeof opts.deadline === "number" && Date.now() > opts.deadline;
+  const markSent = async (ids: number[]) => {
+    for (let i = 0; i < ids.length; i += 500) {
+      await supabase
+        .from("crm_auto_message_queue")
+        .update({ status: "sent", sent_at: new Date().toISOString() } as never)
+        .in("id", ids.slice(i, i + 500));
+    }
+  };
+  let targets = opts.rows.filter((r) =>
     r.methods.some((m) => m === "sms" || m === "push" || m === "smart")
   );
   if (targets.length === 0) return result;
@@ -93,10 +119,16 @@ export async function dispatchQueued(opts: {
   // 06 쿠폰 첨부 — 설정된 트리거면 회원마다 쿠폰 1장 발급 후 메세지에 쿠폰 정보를 넣는다
   const triggerCoupons = await loadTriggerCoupons(opts.centerId);
   if (triggerCoupons.size > 0 || targets.some((t) => t.coupon_id)) {
+    // 쿠폰을 붙이지 못한 채 시간이 다 되면, 쿠폰 없는 안내가 나가지 않게 그 건은 이번에 보내지 않는다
+    const lateIds = new Set<number>();
     for (const t of targets) {
       const couponId =
         t.coupon_id ?? (t.trigger_key ? triggerCoupons.get(t.trigger_key) : undefined);
       if (!couponId) continue;
+      if (pastDeadline()) {
+        lateIds.add(t.id);
+        continue;
+      }
       t.message = await attachAutoCoupon({
         centerId: opts.centerId,
         queueId: t.id,
@@ -104,6 +136,11 @@ export async function dispatchQueued(opts: {
         couponId,
         message: t.message,
       });
+    }
+    if (lateIds.size > 0) {
+      result.skippedIds.push(...lateIds);
+      targets = targets.filter((t) => !lateIds.has(t.id));
+      if (targets.length === 0) return result;
     }
   }
 
@@ -161,55 +198,94 @@ export async function dispatchQueued(opts: {
     }
   }
 
-  // 앱 푸시 — 회원마다 문구가 달라 개별 발송 (앱 알림함에도 함께 기록됨)
+  // 마감에 걸려 시도하지 못한 건 — 다른 채널로 이미 나간 건은 빼고 돌려준다
+  const skipped = new Set<number>();
+  // 앱이 이미 알려 끝난 건은 먼저 닫는다
+  if (delivered.size > 0) await markSent(Array.from(delivered));
+
+  // 앱 푸시 — 회원마다 문구가 달라 개별 발송 (앱 알림함에도 함께 기록됨). 몇 건씩 동시에 보낸다
   const pushedByTrigger = new Map<string, { memberIds: number[]; message: string }>();
-  for (const j of pushJobs) {
-    try {
-      const tokens = await sendPushToMember(j.memberId, "auto_message", opts.centerName, j.message);
-      if (tokens > 0) {
-        result.push.sent += 1;
-        delivered.add(j.id);
-        const key = j.triggerKey ?? "";
-        const g = pushedByTrigger.get(key) ?? { memberIds: [], message: j.message };
-        g.memberIds.push(j.memberId);
-        g.message = j.message;
-        pushedByTrigger.set(key, g);
-      } else {
-        result.push.failed += 1;
-      }
-    } catch {
-      result.push.failed += 1;
+  for (let i = 0; i < pushJobs.length; i += PUSH_CONCURRENCY) {
+    const batch = pushJobs.slice(i, i + PUSH_CONCURRENCY);
+    if (pastDeadline()) {
+      pushJobs.slice(i).forEach((j) => skipped.add(j.id));
+      break;
     }
+    const done: number[] = [];
+    await Promise.all(
+      batch.map(async (j) => {
+        try {
+          const tokens = await sendPushToMember(j.memberId, "auto_message", opts.centerName, j.message);
+          if (tokens > 0) {
+            result.push.sent += 1;
+            delivered.add(j.id);
+            done.push(j.id);
+            const key = j.triggerKey ?? "";
+            const g = pushedByTrigger.get(key) ?? { memberIds: [], message: j.message };
+            g.memberIds.push(j.memberId);
+            g.message = j.message;
+            pushedByTrigger.set(key, g);
+          } else {
+            result.push.failed += 1;
+          }
+        } catch {
+          result.push.failed += 1;
+        }
+      })
+    );
+    if (done.length > 0) await markSent(done);
   }
 
-  // 문자 — 동일 문구끼리 묶어 발송 횟수를 줄인다
+  // 문자 — 동일 문구끼리 묶고, 여러 묶음을 한 번의 요청으로 보낸다(회원별 문구도 한 요청에 실린다)
   if (smsGroups.size > 0) {
     if (!opts.smsAllowed) {
       result.sms.message = smsAllowedForCenter(opts.centerId)
         ? "문자 발송 권한이 없어 큐에만 적재했어요"
         : `${SMS_NOT_READY_MESSAGE} (큐에만 적재)`;
     } else {
-      for (const g of smsGroups.values()) {
-        const r = await sendCrmSms({
+      const groups = Array.from(smsGroups.values());
+      for (let i = 0; i < groups.length; ) {
+        // 수신자 합계가 한도 안에 들어오는 만큼 묶는다(한 묶음이 한도를 넘으면 그 묶음만 따로)
+        const batch = [groups[i]];
+        let n = groups[i].receivers.length;
+        let j = i + 1;
+        while (j < groups.length && n + groups[j].receivers.length <= SMS_BATCH_RECEIVERS) {
+          n += groups[j].receivers.length;
+          batch.push(groups[j]);
+          j += 1;
+        }
+        if (pastDeadline()) {
+          groups.slice(i).forEach((g) => g.ids.forEach((id) => skipped.add(id)));
+          break;
+        }
+        const rs = await sendCrmSmsBatch({
           centerId: opts.centerId,
           uid: opts.uid,
-          receivers: g.receivers,
-          msg: g.message,
+          groups: batch.map((g) => ({ receivers: g.receivers, msg: g.message, autoTriggerKey: g.triggerKey })),
           title: opts.centerName,
           tag: "자동메세지",
-          autoTriggerKey: g.triggerKey,
         });
-        if (r.ok) {
-          result.sms.sent += r.sent;
-          result.sms.failed += r.failed;
-          g.ids.forEach((id) => delivered.add(id));
-        } else {
-          result.sms.failed += g.receivers.length;
-          if (!result.sms.message) result.sms.message = r.message;
-        }
+        const done: number[] = [];
+        batch.forEach((g, k) => {
+          const r = rs[k];
+          if (r?.ok) {
+            result.sms.sent += r.sent;
+            result.sms.failed += r.failed;
+            g.ids.forEach((id) => {
+              delivered.add(id);
+              done.push(id);
+            });
+          } else {
+            result.sms.failed += g.receivers.length;
+            if (!result.sms.message) result.sms.message = r?.message ?? "발송 실패";
+          }
+        });
+        if (done.length > 0) await markSent(done);
+        i = j;
       }
     }
   }
+  result.skippedIds.push(...Array.from(skipped).filter((id) => !delivered.has(id)));
 
   // 앱 푸시는 자체 기록이 없어 '메세지 전송 로그'에서 빠진다 → 트리거별로 한 줄 남긴다
   for (const [triggerKey, g] of pushedByTrigger) {
@@ -222,13 +298,6 @@ export async function dispatchQueued(opts: {
     });
   }
 
-  const sentIds = Array.from(delivered);
-  for (let i = 0; i < sentIds.length; i += 500) {
-    await supabase
-      .from("crm_auto_message_queue")
-      .update({ status: "sent", sent_at: new Date().toISOString() } as never)
-      .in("id", sentIds.slice(i, i + 500));
-  }
   return result;
 }
 

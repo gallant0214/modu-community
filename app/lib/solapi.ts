@@ -105,6 +105,9 @@ export async function solapiSendEach(opts: {
   const failed = Number(count.registeredFailed ?? (data?.failedMessageList?.length ?? 0));
   const success = Math.max(0, total - failed);
   const firstErr = data?.failedMessageList?.[0]?.statusMessage as string | undefined;
+  const failedTo = (Array.isArray(data?.failedMessageList) ? data.failedMessageList : [])
+    .map((m: { to?: unknown }) => normalizePhone(String(m?.to ?? "")))
+    .filter(Boolean) as string[];
   return {
     ok: failed === 0,
     total,
@@ -112,6 +115,7 @@ export async function solapiSendEach(opts: {
     failed,
     message: failed === 0 ? (opts.scheduledDate ? "예약 접수 완료" : "발송 접수 완료") : firstErr || "일부 발송 실패",
     groupId: data?.groupInfo?.groupId,
+    ...(failedTo.length ? { failedTo } : {}),
   };
 }
 

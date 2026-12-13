@@ -4661,6 +4661,7 @@ export type Database = {
           coupon_id: number | null
           config: Json
           updated_at: string
+          last_scan_ymd: string | null
           created_at: string
         }
         Insert: {
@@ -4678,6 +4679,7 @@ export type Database = {
           coupon_id?: number | null
           config?: Json
           updated_at?: string
+          last_scan_ymd?: string | null
           created_at?: string
         }
         Update: {
@@ -4695,6 +4697,7 @@ export type Database = {
           coupon_id?: number | null
           config?: Json
           updated_at?: string
+          last_scan_ymd?: string | null
           created_at?: string
         }
         Relationships: []

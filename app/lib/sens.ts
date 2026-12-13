@@ -120,6 +120,8 @@ export async function sensSendEach(opts: {
   let success = 0;
   let failed = 0;
   let firstError = "";
+  // SENS 는 요청 단위로 접수/거절이 갈린다 → 거절된 요청의 번호를 모아 둔다
+  const failedTo: string[] = [];
 
   for (const [type, list] of byType) {
     for (let i = 0; i < list.length; i += MAX_PER_REQUEST) {
@@ -150,6 +152,7 @@ export async function sensSendEach(opts: {
           if (data.requestId) requestIds.push(String(data.requestId));
         } else {
           failed += chunk.length;
+          failedTo.push(...chunk.map((m) => m.to));
           if (!firstError) {
             // 오류 응답은 문서 표기와 실제 필드명이 달라 후보를 모두 본다
             firstError =
@@ -159,6 +162,7 @@ export async function sensSendEach(opts: {
         }
       } catch (e) {
         failed += chunk.length;
+        failedTo.push(...chunk.map((m) => m.to));
         if (!firstError) firstError = e instanceof Error ? e.message : "문자 서버 통신 실패";
       }
     }
@@ -172,6 +176,7 @@ export async function sensSendEach(opts: {
     message:
       failed === 0 ? (opts.scheduledDate ? "예약 접수 완료" : "발송 접수 완료") : firstError || "일부 발송 실패",
     groupId: requestIds.length ? requestIds.join(",") : undefined,
+    ...(failedTo.length ? { failedTo } : {}),
   };
 }
 
