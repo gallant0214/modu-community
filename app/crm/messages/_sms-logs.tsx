@@ -63,6 +63,16 @@ export function SmsLogsTab() {
   const [expanded, setExpanded] = useState<string | null>(null);
   // 종류별 필터: "" 전체 · manual 직접 발송 · auto 자동 전체 · auto:<트리거키>
   const [filter, setFilter] = useState("");
+  // 검색어 — 내용·받는 사람 이름·전화번호. 입력이 멈추고 0.3초 뒤에 조회한다
+  const [queryInput, setQueryInput] = useState("");
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setExpanded(null);
+      setQuery(queryInput.trim());
+    }, 300);
+    return () => clearTimeout(t);
+  }, [queryInput]);
   // 필터를 빨리 바꿀 때 늦게 도착한 이전 응답이 목록을 덮어쓰지 않게
   const reqSeq = useRef(0);
   const [canceling, setCanceling] = useState<number | null>(null);
@@ -113,6 +123,7 @@ export function SmsLogsTab() {
         const params = new URLSearchParams();
         if (cursor) params.set("before", cursor);
         if (filter) params.set("filter", filter);
+        if (query) params.set("q", query);
         const qs = params.toString() ? `?${params.toString()}` : "";
         const res = await fetch(`/api/crm/sms/logs${qs}`, {
           headers: { authorization: `Bearer ${token}` },
@@ -139,14 +150,14 @@ export function SmsLogsTab() {
         }
       }
     },
-    [getIdToken, nextCursor, filter]
+    [getIdToken, nextCursor, filter, query]
   );
 
   useEffect(() => {
     load(true);
-    // 최초 1회 + 필터를 바꿀 때마다 처음부터 다시
+    // 최초 1회 + 필터·검색어를 바꿀 때마다 처음부터 다시
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [getIdToken, filter]);
+  }, [getIdToken, filter, query]);
 
   return (
     <div className="max-w-2xl">
@@ -187,6 +198,27 @@ export function SmsLogsTab() {
         </div>
       </div>
 
+      <div className="relative mb-3">
+        <input
+          type="search"
+          value={queryInput}
+          onChange={(e) => setQueryInput(e.target.value)}
+          placeholder="내용, 받는 사람 이름, 전화번호로 검색"
+          aria-label="전송 기록 검색"
+          className="w-full rounded-lg border border-[#E8E0D0] bg-[#FEFCF7] px-3 py-2 pr-9 text-[13px] text-[#2A251D] placeholder:text-[#A89B80] focus:border-[#6B7B3A] focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+        />
+        {queryInput && (
+          <button
+            type="button"
+            onClick={() => setQueryInput("")}
+            aria-label="검색어 지우기"
+            className="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 text-[15px] text-[#A89B80] hover:text-[#3A342A] dark:hover:text-zinc-200"
+          >
+            ×
+          </button>
+        )}
+      </div>
+
       {loading ? (
         <div className="text-[13px] text-[#8C8270]">불러오는 중…</div>
       ) : loadError ? (
@@ -195,7 +227,11 @@ export function SmsLogsTab() {
         </div>
       ) : logs.length === 0 ? (
         <div className="px-4 py-8 text-center text-[12.5px] text-[#8C8270] border border-dashed border-[#E8E0D0] dark:border-zinc-700 rounded-xl">
-          {filter ? "이 종류로 보낸 기록이 없어요." : "아직 메세지 전송 기록이 없어요."}
+          {query
+            ? `'${query}' 로 찾은 기록이 없어요.`
+            : filter
+              ? "이 종류로 보낸 기록이 없어요."
+              : "아직 메세지 전송 기록이 없어요."}
         </div>
       ) : (
         <ul className="rounded-xl border border-[#E8E0D0] dark:border-zinc-800 bg-[#FEFCF7] dark:bg-zinc-900 overflow-hidden divide-y divide-[#E8E0D0]/70 dark:divide-zinc-800">

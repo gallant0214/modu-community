@@ -87,6 +87,51 @@ export async function GET(request: Request) {
     pushQ = pushQ.eq("audience_kind", "auto").eq("audience_filter->>trigger_key", filterTrigger);
   }
 
+  // 검색 — 내용·제목, 받는 사람 이름, 전화번호(숫자 4자리 이상). 필터 문법에 걸리는 기호는 뺀다.
+  const q = (url.searchParams.get("q") ?? "")
+    .slice(0, 40)
+    .replace(/[,()%*\\"']/g, " ")
+    .trim();
+  if (q) {
+    const like = `"%${q}%"`;
+    const qDigits = q.replace(/\D/g, "");
+    // 이름이 맞는 회원 → 문자는 그 회원 번호로, 앱푸시는 수신 기록으로 찾는다
+    const { data: mems } = await supabase
+      .from("crm_members")
+      .select("id, phone")
+      .eq("center_id", ctx.centerId)
+      .ilike("name", `%${q}%`)
+      .limit(30);
+    const memIds = ((mems ?? []) as { id: number; phone: string | null }[]).map((m) => m.id);
+    const memPhones = Array.from(
+      new Set(
+        ((mems ?? []) as { id: number; phone: string | null }[])
+          .map((m) => digitsOnly(m.phone))
+          .filter((d) => d.length >= 9)
+      )
+    );
+    const smsOr = [`msg.ilike.${like}`, `title.ilike.${like}`];
+    if (qDigits.length >= 4) smsOr.push(`receivers.ilike."%${qDigits}%"`);
+    for (const ph of memPhones) smsOr.push(`receivers.ilike."%${ph}%"`);
+    smsQ = smsQ.or(smsOr.join(","));
+
+    const pushOr = [`title.ilike.${like}`, `body.ilike.${like}`, `audience_filter->>member_name.ilike.${like}`];
+    if (memIds.length) {
+      const { data: recs } = await supabase
+        .from("crm_message_recipients")
+        .select("broadcast_id")
+        .eq("center_id", ctx.centerId)
+        .in("member_id", memIds)
+        .order("created_at", { ascending: false })
+        .limit(500);
+      const bids = Array.from(
+        new Set(((recs ?? []) as { broadcast_id: number }[]).map((r) => Number(r.broadcast_id)).filter((n) => n > 0))
+      );
+      if (bids.length) pushOr.push(`id.in.(${bids.join(",")})`);
+    }
+    pushQ = pushQ.or(pushOr.join(","));
+  }
+
   const [{ data: smsRows, error: smsErr }, { data: pushRows }] = await Promise.all([smsQ, pushQ]);
   if (smsErr) {
     return NextResponse.json({ error: "조회 실패", detail: errDetail(smsErr) }, { status: 500 });
