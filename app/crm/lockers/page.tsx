@@ -6,6 +6,7 @@ import { useAuth } from "@/app/components/auth-provider";
 import { useCrmToast } from "../_components/crm-toast";
 import { CrmModal, CrmField, crmInputClass } from "../_components/crm-modal";
 import { formatPhone } from "../_components/crm-labels";
+import { MemberMessageButton } from "../_components/member-message-button";
 import { MemberQuickModal } from "../_components/member-quick-modal";
 
 type Tab = "assigned" | "unassigned" | "returns" | "settings";
@@ -37,7 +38,7 @@ interface Locker {
   memo: string | null;
   layout_row: number | null;
   layout_col: number | null;
-  member: { id: number; name: string; phone: string | null; face_image_thumb?: string | null } | null;
+  member: { id: number; name: string; phone: string | null; face_image_thumb?: string | null; app_linked?: boolean } | null;
 }
 
 const STATE_FILTERS: { key: "all" | DisplayState; label: string; color: string }[] = [
@@ -2422,6 +2423,17 @@ function LockerActionModal({
             {STATE_LABEL[ds]}
           </span>
         </div>
+
+        {/* 배정된 회원에게 메세지 전송 (앱 푸시 / 문자 / 푸시+문자) */}
+        {locker.member && (
+          <MemberMessageButton
+            key={locker.member.id}
+            memberId={locker.member.id}
+            memberName={locker.member.name}
+            memberPhone={locker.member.phone}
+            linked={!!locker.member.app_linked}
+          />
+        )}
 
         {/* 상세(배정) / 기록 탭 — 빈 락커도 사용 기록을 볼 수 있게 항상 표시 */}
         <div className="flex gap-1.5 border-b border-[#E8E0D0] dark:border-zinc-800 -mt-1">

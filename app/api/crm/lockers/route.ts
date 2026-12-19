@@ -54,9 +54,12 @@ export async function GET(request: Request) {
     )
   );
   const { data: members } = memberIds.length
-    ? await supabase.from("crm_members").select("id, name, phone, face_image_thumb").in("id", memberIds)
+    ? await supabase.from("crm_members").select("id, name, phone, face_image_thumb, linked_firebase_uid").in("id", memberIds)
     : { data: [] };
-  const memberMap = new Map((members ?? []).map((m) => [m.id, m]));
+  // 앱 연동 uid 자체는 내려보내지 않고 연동 여부만 (락커 화면 '메세지 전송'의 앱 푸시 가능 여부)
+  const memberMap = new Map(
+    (members ?? []).map(({ linked_firebase_uid, ...m }) => [m.id, { ...m, app_linked: !!linked_firebase_uid }])
+  );
 
   // 락커 비밀번호는 lockers.edit 권한자에게만 노출 (공유 PIN = 보안 크레덴셜)
   const canSeePw = await ctxHasPermission(ctx, "lockers.edit");
