@@ -520,7 +520,7 @@ export async function loadOpenSales(
 ): Promise<OpenSaleRow[]> {
   const includeRefunds = opts.includeRefunds !== false;
   const endExcl = addDaysYmd(toYmd, 1);
-  const items = await loadSalesListItems(centerId, fromYmd, endExcl);
+  const items = await loadSalesListItems(centerId, fromYmd, endExcl, { preferProductSeller: true });
   const refundedTotals = await loadRefundedTotals(
     centerId,
     items.map((it) => it.payment_id).filter((v): v is number => !!v)
