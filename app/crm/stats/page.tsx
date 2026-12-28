@@ -1746,10 +1746,13 @@ function SettlementTab({
         </section>
       )}
 
-      {/* 직원 급여 상세 */}
+      {/* 직원 급여 총 지출 */}
       {(data?.staff_breakdown.length ?? 0) > 0 && (
         <>
-          <div className="mb-2 text-[12.5px] font-semibold text-[#3A342A] dark:text-zinc-200">직원 급여 상세</div>
+          <div className="mb-2 text-[12.5px] font-semibold text-[#3A342A] dark:text-zinc-200">
+            직원 급여 총 지출
+            <span className="ml-2 font-bold tabular-nums text-[#6B7B3A] dark:text-[#A8B87A]">총 {formatWon(data?.salary_total ?? 0)}원</span>
+          </div>
           <section className="mb-5 rounded-2xl border border-[#E8E0D0] dark:border-zinc-800 bg-[#FEFCF7] dark:bg-zinc-900 overflow-hidden">
             {data?.staff_breakdown.map((s) => (
               <div key={s.id} className="flex items-center justify-between px-5 py-2.5 border-b border-[#E8E0D0]/50 dark:border-zinc-800/50 last:border-0">
@@ -1768,7 +1771,10 @@ function SettlementTab({
 
       {/* 추가 지출 내역 */}
       <div className="mb-2 flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-[12.5px] font-semibold text-[#3A342A] dark:text-zinc-200">추가 지출 내역</span>
+        <span className="text-[12.5px] font-semibold text-[#3A342A] dark:text-zinc-200">
+          추가 지출 내역
+          <span className="ml-2 font-bold tabular-nums text-[#6B7B3A] dark:text-[#A8B87A]">총 {formatWon(addList.reduce((sum, x) => sum + (x.amount_won ?? 0), 0))}원</span>
+        </span>
         <span className="text-[11.5px] text-[#A89B80]">
           {ledgerRangeText}
           {multiMonthLedger && ` · 새 항목은 ${entryYm}에 등록`}
@@ -2024,7 +2030,10 @@ function AdditionalLedgerPanel({
   return (
     <>
       <div className="mb-2 mt-5 flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-[12.5px] font-semibold text-[#3A342A] dark:text-zinc-200">{title}</span>
+        <span className="text-[12.5px] font-semibold text-[#3A342A] dark:text-zinc-200">
+          {title}
+          <span className="ml-2 font-bold tabular-nums text-[#6B7B3A] dark:text-[#A8B87A]">총 {formatWon(list.reduce((sum, x) => sum + (x.amount_won ?? 0), 0))}원</span>
+        </span>
         <span className="text-[11.5px] text-[#A89B80]">
           {rangeText}
           {multiMonth && ` · 새 항목은 ${ym}에 등록`}
