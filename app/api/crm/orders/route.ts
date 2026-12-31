@@ -34,7 +34,7 @@ export async function GET(request: Request) {
     .from("crm_orders")
     .select(
       "id, member_id, product_name, product_type, list_price_won, coupon_discount_won, " +
-        "mileage_used, mileage_earned, amount_won, status, channel, pg_method, pg_receipt_url, " +
+        "mileage_used, mileage_earned, amount_won, status, channel, pg_provider, pg_method, pg_receipt_url, " +
         "pg_approved_at, issued_kind, issued_id, fail_reason, refunded_at, refund_amount, created_at"
     )
     .eq("center_id", ctx.centerId)

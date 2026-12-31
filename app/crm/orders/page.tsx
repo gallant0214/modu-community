@@ -17,6 +17,8 @@ interface Order {
   amount_won: number;
   status: string;
   channel: string;
+  /** 결제사 — toss · portone(KG이니시스) · onnuri(모바일 온누리) */
+  pg_provider: string | null;
   pg_method: string | null;
   pg_receipt_url: string | null;
   pg_approved_at: string | null;
@@ -51,6 +53,9 @@ const STATUS_LABEL: Record<string, string> = {
   refunded: "환불됨",
 };
 const CHANNEL_LABEL: Record<string, string> = { web: "홈페이지", app: "회원앱" };
+
+/** 취소를 실제로 하는 곳 — 결제사마다 다르다. 회원 상세의 PG_CONSOLE_LABEL 과 같은 값 */
+const PG_CONSOLE_LABEL: Record<string, string> = { toss: "토스", portone: "포트원" };
 
 const TABS: { key: string; label: string }[] = [
   { key: "attention", label: "확인 필요" },
@@ -280,24 +285,30 @@ export default function CrmOrdersPage() {
                   </p>
                 )}
 
-                {/* 환불은 PG 콘솔(포트원)에서만 한다 — CRM 환불은 장부만 정리돼 어긋난다.
+                {/* 환불은 결제사 콘솔(토스·포트원)에서만 한다 — CRM 환불은 장부만 정리돼 어긋난다.
                     PG 에서 취소했는데 웹훅이 안 와 반영이 안 됐을 때 쓰는 보조 수단. */}
-                {(o.status === "paid" || o.status === "refunded") && (
-                  <div className="mt-2 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => resync(o.id)}
-                      disabled={syncing === o.id}
-                      className="px-2.5 py-1 rounded-lg border border-[#D9CDB8] dark:border-zinc-700 text-[11.5px] font-semibold text-[#3A342A] dark:text-zinc-300 hover:bg-[#F6F1E8] dark:hover:bg-zinc-800 disabled:opacity-50"
-                      title="PG 에 직접 물어봐 취소 여부를 확인하고 반영합니다"
-                    >
-                      {syncing === o.id ? "확인 중…" : "PG 상태 다시 확인"}
-                    </button>
-                    <span className="text-[11px] text-[#A89B80]">
-                      환불은 포트원에서 취소하면 자동 반영됩니다
-                    </span>
-                  </div>
-                )}
+                {(o.status === "paid" || o.status === "refunded") &&
+                  (o.pg_provider === "onnuri" ? (
+                    /* 온누리는 결제사에 물어볼 수 없어 '다시 확인'이 없다 — 대시보드 알림에서 직원이 환불 처리 */
+                    <p className="mt-2 text-[11px] text-[#A89B80]">
+                      환불은 온누리 가맹점 앱에서 취소한 뒤, 대시보드 상단 &apos;온누리 결제 취소&apos; 알림에서 처리합니다
+                    </p>
+                  ) : (
+                    <div className="mt-2 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => resync(o.id)}
+                        disabled={syncing === o.id}
+                        className="px-2.5 py-1 rounded-lg border border-[#D9CDB8] dark:border-zinc-700 text-[11.5px] font-semibold text-[#3A342A] dark:text-zinc-300 hover:bg-[#F6F1E8] dark:hover:bg-zinc-800 disabled:opacity-50"
+                        title="결제사에 직접 물어봐 취소 여부를 확인하고 반영합니다"
+                      >
+                        {syncing === o.id ? "확인 중…" : "PG 상태 다시 확인"}
+                      </button>
+                      <span className="text-[11px] text-[#A89B80]">
+                        환불은 {PG_CONSOLE_LABEL[o.pg_provider ?? ""] ?? "결제사"}에서 취소하면 자동 반영됩니다
+                      </span>
+                    </div>
+                  ))}
               </li>
             );
           })}
