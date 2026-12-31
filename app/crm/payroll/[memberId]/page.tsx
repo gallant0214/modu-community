@@ -142,8 +142,14 @@ function RevenueTab({ memberId }: { memberId: number }) {
     withholding_rate: number;
     withholding_tax: number;
     net_pay: number;
+    refund_total?: number;
     records?: {
       id: number;
+      key?: string;
+      /** 환불 줄 — 금액이 음수, 날짜는 환불한 날 */
+      is_refund?: boolean;
+      /** 환불된 수강권의 결제 줄 */
+      refunded?: boolean;
       issued_at: string | null;
       member_name: string;
       member_phone: string | null;
@@ -236,6 +242,11 @@ function RevenueTab({ memberId }: { memberId: number }) {
           <RevenueKpi label="판매 매출" value={data?.breakdown.total ?? 0} />
           <RevenueKpi label="잔여 미수금" value={0} muted />
         </div>
+        {(data?.refund_total ?? 0) > 0 && (
+          <p className="mt-2 text-[11.5px] text-red-600 dark:text-red-400">
+            환불 −{formatWon(data?.refund_total ?? 0)}원을 뺀 금액이에요.
+          </p>
+        )}
       </section>
 
       {/* 이달 지급액 카드 */}
@@ -368,8 +379,12 @@ function RevenueTab({ memberId }: { memberId: number }) {
                     ) : (
                       rows.map((r) => (
                         <tr
-                          key={r.id}
-                          className="border-t border-[#E8E0D0]/70 dark:border-zinc-800 text-[#3A342A] dark:text-zinc-200"
+                          key={r.key ?? r.id}
+                          className={`border-t border-[#E8E0D0]/70 dark:border-zinc-800 ${
+                            r.is_refund
+                              ? "text-red-600 dark:text-red-400 bg-red-50/50 dark:bg-red-950/20"
+                              : "text-[#3A342A] dark:text-zinc-200"
+                          }`}
                         >
                           <td className="px-3 py-2.5 whitespace-nowrap">{r.issued_at ?? "—"}</td>
                           <td className="px-3 py-2.5 whitespace-nowrap">{r.member_name}</td>
@@ -378,10 +393,20 @@ function RevenueTab({ memberId }: { memberId: number }) {
                           </td>
                           <td className="px-3 py-2.5">{r.product_name}</td>
                           <td className="px-3 py-2.5 whitespace-nowrap tabular-nums font-medium">
-                            {formatWon(r.amount_won)} 원
+                            {r.amount_won < 0 ? "−" : ""}
+                            {formatWon(Math.abs(r.amount_won))} 원
                           </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap text-[#6B5D47] dark:text-zinc-400">
+                          <td
+                            className={`px-3 py-2.5 whitespace-nowrap ${
+                              r.is_refund ? "font-semibold" : "text-[#6B5D47] dark:text-zinc-400"
+                            }`}
+                          >
                             {r.issue_label ?? "—"}
+                            {!r.is_refund && r.refunded && (
+                              <span className="ml-1.5 px-1 rounded text-[10.5px] font-bold bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                                환불됨
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))

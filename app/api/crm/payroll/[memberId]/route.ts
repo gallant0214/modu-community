@@ -123,9 +123,74 @@ export async function GET(
     .eq("center_id", ctx.centerId)
     .maybeSingle();
 
+  /* ── 환불 = '환불한 날'에 마이너스 한 줄 ─────────────────────────
+     결제한 줄은 결제일에 그대로 두고, 실제로 돌려준 금액(crm_payment_refunds)을 환불일에 뺀다.
+     부분 환불이면 돌려준 만큼만 빠진다. 센터 매출(fetchRefundSales)과 같은 방향.
+     0원 환불(서비스 수강권 회수)은 금액이 없어 줄을 만들지 않는다. */
+  const refundStartUtc = new Date(`${startDate}T00:00:00+09:00`).toISOString();
+  const refundEndUtc = new Date(`${nextMonth}T00:00:00+09:00`).toISOString();
+  type RefundLine = {
+    refund_id: number;
+    refunded_ymd: string;
+    amount_won: number;
+    is_partial: boolean;
+    pass: { id: number; member_id: number | null; lesson_kind: string | null; group_capacity: number | null; issue_type: string | null };
+  };
+  const refundLines: RefundLine[] = [];
+  {
+    const { data: refundRows } = await supabase
+      .from("crm_payment_refunds")
+      .select("id, payment_id, amount_won, refunded_at, is_partial")
+      .eq("center_id", ctx.centerId)
+      .gt("amount_won", 0)
+      .not("payment_id", "is", null)
+      .gte("refunded_at", refundStartUtc)
+      .lt("refunded_at", refundEndUtc)
+      .order("refunded_at", { ascending: true })
+      .limit(1000);
+    const payIds = Array.from(new Set((refundRows ?? []).map((r) => r.payment_id).filter((v): v is number => !!v)));
+    if (payIds.length > 0) {
+      const { data: pays } = await supabase
+        .from("crm_payments")
+        .select("id, pass_id")
+        .eq("center_id", ctx.centerId)
+        .in("id", payIds)
+        .not("pass_id", "is", null);
+      const payToPass = new Map((pays ?? []).map((p) => [p.id as number, p.pass_id as number]));
+      const passIds = Array.from(new Set(payToPass.values()));
+      if (passIds.length > 0) {
+        const { data: refundPasses } = await supabase
+          .from("crm_passes")
+          .select("id, member_id, lesson_kind, group_capacity, issue_type")
+          .eq("center_id", ctx.centerId)
+          .eq("trainer_member_id", trainerId)
+          .neq("status", "deleted")
+          .in("id", passIds);
+        const passMap = new Map((refundPasses ?? []).map((p) => [p.id as number, p]));
+        for (const r of refundRows ?? []) {
+          const passId = r.payment_id ? payToPass.get(r.payment_id) : undefined;
+          const pass = passId ? passMap.get(passId) : undefined;
+          if (!pass) continue;
+          refundLines.push({
+            refund_id: r.id as number,
+            refunded_ymd: kstYmdOf(r.refunded_at as string),
+            amount_won: Number(r.amount_won) || 0,
+            is_partial: !!r.is_partial,
+            pass: pass as RefundLine["pass"],
+          });
+        }
+      }
+    }
+  }
+
   // 매출 내역(회원명·연락처 포함) — 지급액 근거가 된 수강권 매출을 표로 보여주기 위함.
   const recMemberIds = Array.from(
-    new Set((passes ?? []).map((p) => (p as { member_id?: number }).member_id).filter((v): v is number => !!v))
+    new Set(
+      [
+        ...(passes ?? []).map((p) => (p as { member_id?: number }).member_id),
+        ...refundLines.map((l) => l.pass.member_id ?? undefined),
+      ].filter((v): v is number => !!v)
+    )
   );
   const { data: recMembers } = recMemberIds.length
     ? await supabase
@@ -141,7 +206,7 @@ export async function GET(
     trial: "체험",
     service: "서비스",
   };
-  const records = (passes ?? []).map((p) => {
+  const saleRecords = (passes ?? []).map((p) => {
     const pp = p as {
       id: number;
       member_id?: number;
@@ -155,6 +220,10 @@ export async function GET(
     const isGroup = (pp.group_capacity ?? 1) > 1;
     return {
       id: pp.id,
+      key: `pass:${pp.id}`,
+      is_refund: false,
+      // 이 수강권이 환불된 건인지 (결제 줄에 '환불됨' 표시용)
+      refunded: (p as { status?: string }).status === "refunded",
       issued_at: pp.issued_at ?? null,
       member_id: pp.member_id ?? null,
       member_name: mem?.name ?? "(회원 미상)",
@@ -166,7 +235,29 @@ export async function GET(
       category: isGroup ? "group" : "personal", // 그룹 수업 / 개인 레슨
     };
   });
-  // 카테고리별 매출 적용 금액 (개인 레슨 / 그룹 수업)
+  const refundRecords = refundLines.map((l) => {
+    const mem = l.pass.member_id ? recMemberMap.get(l.pass.member_id) : null;
+    return {
+      id: l.pass.id,
+      key: `refund:${l.refund_id}`,
+      is_refund: true,
+      refunded: true,
+      issued_at: l.refunded_ymd, // 환불한 날
+      member_id: l.pass.member_id ?? null,
+      member_name: mem?.name ?? "(회원 미상)",
+      member_phone: mem?.phone ?? null,
+      product_name: l.pass.lesson_kind ?? "수강권",
+      amount_won: -l.amount_won,
+      issue_type: l.pass.issue_type ?? null,
+      issue_label: l.is_partial ? "부분 환불" : "환불",
+      category: (l.pass.group_capacity ?? 1) > 1 ? "group" : "personal",
+    };
+  });
+  // 날짜 최신순 — 환불 줄이 결제 줄 사이에 날짜대로 섞이게
+  const records = [...saleRecords, ...refundRecords].sort((a, b) =>
+    (a.issued_at ?? "") < (b.issued_at ?? "") ? 1 : (a.issued_at ?? "") > (b.issued_at ?? "") ? -1 : 0
+  );
+  // 카테고리별 매출 적용 금액 (개인 레슨 / 그룹 수업) — 환불 줄은 음수라 자동으로 빠진다
   const categoryTotals: Record<string, number> = {};
   for (const r of records) {
     categoryTotals[r.category] = (categoryTotals[r.category] ?? 0) + (r.amount_won ?? 0);
@@ -222,6 +313,17 @@ export async function GET(
     if (p.issue_type === "new") payout.new += amount;
     else if (p.issue_type === "renewal") payout.renewal += amount;
     else if (p.issue_type === "trial") payout.trial += amount;
+  }
+  // 환불분을 판매 매출에서 뺀다 (지급액 payout 은 수업 진행 기준이라 건드리지 않는다)
+  let refundTotal = 0;
+  for (const l of refundLines) {
+    refundTotal += l.amount_won;
+    breakdown.total -= l.amount_won;
+    const t = l.pass.issue_type;
+    if (t === "new") breakdown.new -= l.amount_won;
+    else if (t === "renewal") breakdown.renewal -= l.amount_won;
+    else if (t === "trial") breakdown.trial -= l.amount_won;
+    else if (t === "service") breakdown.service -= l.amount_won;
   }
 
   // 🚨 수업료 설정은 이력(crm_staff_pay_history) 기준 — 수업일·각 달 말일에 유효한 설정으로 계산
@@ -374,6 +476,8 @@ export async function GET(
     category_totals: categoryTotals,
     rules,
     breakdown,
+    // 조회 기간에 환불로 빠진 금액(양수). breakdown.total 은 이미 이만큼 뺀 값
+    refund_total: refundTotal,
     payout,
     sessionCount,
     has_override: (overrideRules ?? []).length > 0,
