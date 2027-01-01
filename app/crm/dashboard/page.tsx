@@ -186,9 +186,17 @@ export default function CrmDashboardPage() {
       } else if (period === "range" && rangeFrom && rangeTo && rangeFrom <= rangeTo) {
         summaryUrl += `&from=${rangeFrom}&to=${rangeTo}`;
       }
+      // 결제 방법·강사 랭킹도 월선택·기간선택을 따라간다. 그 외(일간·주간·월간)는 이번 달.
+      // 🚨 이번 달은 KST 로 명시 — 서버 기본값은 UTC 라 매달 1일 오전 9시 전엔 지난달이 나온다.
+      let monthlyUrl = `/api/crm/stats/monthly?ym=${kstTodayYmd().slice(0, 7)}`;
+      if (period === "month_select") {
+        monthlyUrl = `/api/crm/stats/monthly?from=${selMonth}-01&to=${lastDayOfMonth(selMonth)}`;
+      } else if (period === "range" && rangeFrom && rangeTo && rangeFrom <= rangeTo) {
+        monthlyUrl = `/api/crm/stats/monthly?from=${rangeFrom}&to=${rangeTo}`;
+      }
       const [a, b, c] = await Promise.all([
         fetch("/api/crm/stats/trend", { headers: auth }),
-        fetch("/api/crm/stats/monthly", { headers: auth }),
+        fetch(monthlyUrl, { headers: auth }),
         fetch(summaryUrl, { headers: auth, cache: "no-store" }),
       ]);
       if (!a.ok || !b.ok || !c.ok) {
@@ -271,6 +279,15 @@ export default function CrmDashboardPage() {
           : period === "range"
             ? "기간"
             : "월간";
+
+  // 결제 방법·강사 랭킹·출석 순위가 보여주는 기간 — 월선택·기간선택이면 그 기간, 아니면 이번 달
+  const detailRange =
+    period === "month_select"
+      ? { from: `${selMonth}-01`, to: lastDayOfMonth(selMonth) }
+      : period === "range" && rangeFrom && rangeTo && rangeFrom <= rangeTo
+        ? { from: rangeFrom, to: rangeTo }
+        : null;
+  const detailLabel = detailRange ? (period === "month_select" ? periodLabel : "선택 기간") : "이번달";
 
   // 매출 추이 그래프 — 막대 = 최근 12개월(롤링), 선 = 1년 전 같은 달.
   // trend 는 최근 12개월 배열이고 각 항목에 1년 전 같은 달 값(revenuePrev)이 들어 있다.
@@ -539,7 +556,7 @@ export default function CrmDashboardPage() {
                   data={summary.members.newly}
                   ratioNote={(() => {
                     const t = summary.members.newly.count + summary.members.reregistered.count;
-                    if (!t) return "이번달 등록 없음";
+                    if (!t) return "이 기간 등록 없음";
                     return `등록 중 ${Math.round((summary.members.newly.count / t) * 100)}%`;
                   })()}
                 />
@@ -548,7 +565,7 @@ export default function CrmDashboardPage() {
                   data={summary.members.reregistered}
                   ratioNote={(() => {
                     const t = summary.members.newly.count + summary.members.reregistered.count;
-                    if (!t) return "이번달 등록 없음";
+                    if (!t) return "이 기간 등록 없음";
                     return `등록 중 ${Math.round((summary.members.reregistered.count / t) * 100)}%`;
                   })()}
                 />
@@ -788,7 +805,7 @@ export default function CrmDashboardPage() {
                     {monthly && (
                       <div className="md:border-l md:border-[#E8E0D0] md:pl-4 dark:md:border-zinc-800">
                         <div className="mb-2 text-[12px] font-semibold text-[#6B5D47] dark:text-zinc-400">
-                          이번달 결제 방법
+                          {detailLabel} 결제 방법
                         </div>
                         <CrmDonutChart
                           valueKind="money"
@@ -870,7 +887,7 @@ export default function CrmDashboardPage() {
           {/* 강사 랭킹 — PT매출은 재무현황 탭, 수업완료는 대시보드 탭 */}
           {monthly && monthly.trainers.length > 0 && (view === "overview" || (view === "finance" && canFinance)) && (
             <>
-              <SectionHeader title="강사 랭킹" subtitle="이번달 실적" />
+              <SectionHeader title="강사 랭킹" subtitle={`${detailLabel} 실적`} />
               <section className="grid gap-3 md:grid-cols-1">
                 {canFinance && view === "finance" && (
                   <RankBox
@@ -895,7 +912,7 @@ export default function CrmDashboardPage() {
           )}
 
           {/* 출석 순위 — 대시보드 탭에만 (회원앱 홈과 동일, 이번 달 출석일수, 실명 전체) */}
-          {view === "overview" && <AttendanceRankingSection />}
+          {view === "overview" && <AttendanceRankingSection range={detailRange} label={detailLabel} />}
         </div>
       )}
       </>
@@ -1017,7 +1034,7 @@ function RegistrationMixBar({
   return (
     <div className="rounded-xl border border-[#E4D9C6] dark:border-zinc-800 bg-white/80 dark:bg-zinc-900 px-4 py-3 shadow-sm">
       <div className="flex items-center justify-between mb-2 text-[12.5px] text-[#3A342A] dark:text-zinc-200">
-        <span className="font-semibold">이번달 등록 구성</span>
+        <span className="font-semibold">선택 기간 등록 구성</span>
         <span className="text-[#8C8270]">총 {total.toLocaleString()}건</span>
       </div>
       <div className="relative h-3 rounded-full overflow-hidden bg-[#F5F0E5] dark:bg-zinc-800 flex">
@@ -1231,7 +1248,15 @@ function RankBox({
 }
 
 /** 출석 순위 (이번 달 출석일수) — 회원앱 홈과 동일 데이터, CRM 은 실명 전체 표시 */
-function AttendanceRankingSection() {
+function AttendanceRankingSection({
+  range,
+  label,
+}: {
+  range: { from: string; to: string } | null;
+  label: string;
+}) {
+  const rangeFrom = range?.from ?? "";
+  const rangeTo = range?.to ?? "";
   const { getIdToken } = useAuth();
   const [rows, setRows] = useState<{ rank: number; member_id: number; name: string; days: number }[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1240,7 +1265,8 @@ function AttendanceRankingSection() {
       try {
         const token = await getIdToken();
         if (!token) return;
-        const res = await fetch("/api/crm/dashboard/attendance-ranking", {
+        const qs = rangeFrom && rangeTo ? `?from=${rangeFrom}&to=${rangeTo}` : "";
+        const res = await fetch(`/api/crm/dashboard/attendance-ranking${qs}`, {
           headers: { authorization: `Bearer ${token}` },
           cache: "no-store",
         });
@@ -1249,17 +1275,17 @@ function AttendanceRankingSection() {
         setLoading(false);
       }
     })();
-  }, [getIdToken]);
+  }, [getIdToken, rangeFrom, rangeTo]);
 
   return (
     <>
-      <SectionHeader title="출석 순위" subtitle="이번 달 · 출석일수" />
+      <SectionHeader title="출석 순위" subtitle={`${label} · 출석일수`} />
       <section>
         <div className="px-5 py-4 rounded-xl border border-[#E4D9C6] dark:border-zinc-800 bg-white/80 dark:bg-zinc-900 shadow-sm">
           {loading ? (
             <div className="text-[12.5px] text-[#8C8270] py-3">불러오는 중…</div>
           ) : rows.length === 0 ? (
-            <div className="text-[12.5px] text-[#8C8270] py-3">이번 달 출석 기록이 없습니다.</div>
+            <div className="text-[12.5px] text-[#8C8270] py-3">이 기간에 출석 기록이 없습니다.</div>
           ) : (
             <ol className="space-y-1.5 max-h-[460px] overflow-y-auto pr-1">
               {rows.map((r) => (
