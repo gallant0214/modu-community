@@ -131,6 +131,8 @@ export async function GET(request: Request) {
   const passNameMap = new Map<number, string>();
   const membershipNameMap = new Map<number, string>();
   const rentalNameMap = new Map<number, string>();
+  // 상품별 이용기간(시작일·만료일) — 결제내역에 '언제부터 언제까지'를 보여준다. 키는 `m{id}`/`p{id}`/`r{id}`
+  const productPeriod = new Map<string, { start: string | null; end: string | null }>();
   // 상품을 결제 받은 판매 직원(seller_member_id) 매핑
   // 상품별 마일리지(사용/적립) — 키는 `m{id}`/`p{id}`/`r{id}`
   const productMileage = new Map<string, { used: number; earned: number; price: number; discount: number; vat: boolean }>();
@@ -140,12 +142,13 @@ export async function GET(request: Request) {
   if (passIds.length > 0) {
     const { data: passes } = await supabase
       .from("crm_passes")
-      .select("id, lesson_kind, seller_member_id, mileage_used, mileage_earned, price_won, discount_won, vat_included")
+      .select("id, lesson_kind, seller_member_id, mileage_used, mileage_earned, price_won, discount_won, vat_included, start_date, expires_at")
       .eq("center_id", ctx.centerId)
       .in("id", passIds);
     for (const p of passes ?? []) {
       passNameMap.set(p.id, p.lesson_kind);
       passSellerMap.set(p.id, p.seller_member_id);
+      productPeriod.set(`p${p.id}`, { start: p.start_date ?? null, end: p.expires_at ?? null });
       productMileage.set(`p${p.id}`, {
         used: Number(p.mileage_used) || 0,
         earned: Number(p.mileage_earned) || 0,
@@ -158,12 +161,13 @@ export async function GET(request: Request) {
   if (membershipIds.length > 0) {
     const { data: memberships } = await supabase
       .from("crm_memberships")
-      .select("id, plan_name, seller_member_id, mileage_used, mileage_earned, price_won, discount_won, vat_included")
+      .select("id, plan_name, seller_member_id, mileage_used, mileage_earned, price_won, discount_won, vat_included, start_date, expires_at")
       .eq("center_id", ctx.centerId)
       .in("id", membershipIds);
     for (const m of memberships ?? []) {
       membershipNameMap.set(m.id, m.plan_name);
       membershipSellerMap.set(m.id, m.seller_member_id);
+      productPeriod.set(`m${m.id}`, { start: m.start_date ?? null, end: m.expires_at ?? null });
       productMileage.set(`m${m.id}`, {
         used: Number(m.mileage_used) || 0,
         earned: Number(m.mileage_earned) || 0,
@@ -176,12 +180,13 @@ export async function GET(request: Request) {
   if (rentalIds.length > 0) {
     const { data: rentals } = await supabase
       .from("crm_rentals")
-      .select("id, item_name, seller_member_id, mileage_used, mileage_earned, price_won, discount_won, vat_included")
+      .select("id, item_name, seller_member_id, mileage_used, mileage_earned, price_won, discount_won, vat_included, start_date, expires_at")
       .eq("center_id", ctx.centerId)
       .in("id", rentalIds);
     for (const r of rentals ?? []) {
       rentalNameMap.set(r.id, r.item_name);
       rentalSellerMap.set(r.id, r.seller_member_id);
+      productPeriod.set(`r${r.id}`, { start: r.start_date ?? null, end: r.expires_at ?? null });
       productMileage.set(`r${r.id}`, {
         used: Number(r.mileage_used) || 0,
         earned: Number(r.mileage_earned) || 0,
@@ -412,6 +417,14 @@ export async function GET(request: Request) {
         : r.rental_id
           ? productMileage.get(`r${r.rental_id}`)
           : undefined;
+  const periodOf = (r: { membership_id: number | null; pass_id: number | null; rental_id: number | null }) =>
+    r.membership_id
+      ? productPeriod.get(`m${r.membership_id}`)
+      : r.pass_id
+        ? productPeriod.get(`p${r.pass_id}`)
+        : r.rental_id
+          ? productPeriod.get(`r${r.rental_id}`)
+          : undefined;
 
   const bundleIds = new Set<number>();
   if (componentsByParent.size > 0) {
@@ -478,6 +491,9 @@ export async function GET(request: Request) {
       product_price_won: milOf(r)?.price ?? 0,
       product_discount_won: milOf(r)?.discount ?? 0,
       product_vat_included: milOf(r)?.vat ?? false,
+      /** 연결 상품의 이용기간 — 시작일·만료일(YYYY-MM-DD, 무기한은 9999-12-31). 상품이 회수됐으면 null */
+      product_start_date: periodOf(r)?.start ?? null,
+      product_expires_at: periodOf(r)?.end ?? null,
       /** 장바구니로 한 번에 결제한 묶음의 대표 결제 id (단건이면 자기 id) */
       cart_id: cartIdOf.get(r.id) ?? r.id,
       /** 그 묶음에 들어 있는 결제 건수 (1이면 단건) */

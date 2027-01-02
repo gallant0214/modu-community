@@ -3002,6 +3002,9 @@ interface PaymentRow {
   product_discount_won?: number;
   /** 연결 상품이 부가세 포함 금액인지 (결제 수정 창 기본값) */
   product_vat_included?: boolean;
+  /** 연결 상품의 이용기간 — 시작일·만료일(YYYY-MM-DD, 무기한 9999-12-31). 상품이 회수됐으면 null */
+  product_start_date?: string | null;
+  product_expires_at?: string | null;
   /** 연결 상품의 판매 직원 (결제 수정 창 기본값) */
   product_seller_member_id?: number | null;
   product_seller_name?: string | null;
@@ -3615,6 +3618,12 @@ function MemberPaymentsSection({
               : p.rental_id
                 ? { label: "대여권", cls: "bg-[#C76C8E]/12 text-[#9C4B6C] dark:bg-[#C76C8E]/30 dark:text-[#E9AFC3]" }
                 : { label: "기타", cls: "bg-[#E8E0D0] text-[#6B5D47] dark:bg-zinc-800 dark:text-zinc-400" };
+          // 이용기간 — 시작일 ~ 만료일. 무기한(9999-12-31)은 '무기한', 날짜가 하나도 없으면 줄을 숨긴다
+          const ymdDot = (d: string | null | undefined) => (d ? d.slice(0, 10).replace(/-/g, ".") : "");
+          const periodStart = ymdDot(p.product_start_date);
+          const periodEnd =
+            p.product_expires_at?.slice(0, 10) === "9999-12-31" ? "무기한" : ymdDot(p.product_expires_at);
+          const periodLabel = periodStart || periodEnd ? `${periodStart} ~ ${periodEnd}`.trim() : "";
           const methodLabel =
             p.method === "etc" && p.method_custom
               ? p.method_custom
@@ -3700,6 +3709,12 @@ function MemberPaymentsSection({
               <div className="mt-1 text-[12px] text-[#A89B80]">
                 {fmtPaidAt(p.paid_at)}
               </div>
+              {/* 4줄: 이용기간 — 이 상품을 언제부터 언제까지 쓰는지(썼는지) */}
+              {periodLabel && (
+                <div className="mt-0.5 text-[12px] text-[#6B5D47] dark:text-zinc-400">
+                  이용기간 {periodLabel}
+                </div>
+              )}
               {p.note && (
                 <div className="mt-1 text-[12px] text-[#6B5D47] dark:text-zinc-400 whitespace-pre-wrap">
                   {p.note}
