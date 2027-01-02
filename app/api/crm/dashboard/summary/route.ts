@@ -224,11 +224,12 @@ export async function GET(request: Request) {
 
   /* ── 과거 시점 스냅샷 (월선택·기간선택으로 지난 기간을 볼 때) ──────────────
      전체·유효·만기·홀딩 회원 수를 '조회 기간 마지막 날' 기준으로 다시 센다.
-       회원권 : 환불 아님 · 구매/시작일 ≤ 기준일 ≤ 만료일
+       회원권 : 구매/시작일 ≤ 기준일 ≤ 만료일
        수강권 : 위와 같고, 기준일 시점 잔여 회차 > 0
                 (그때 잔여 = 지금 잔여 + 기준일 이후에 소진된 수업 수)
        홀딩   : 기준일이 홀딩 기간 안
-     한계 — 그 뒤에 환불된 상품은 빠지고, 만료일·홀딩이 나중에 수정됐으면 수정된 값으로 센다.
+     나중에 환불된 상품은 환불한 날 전까지 유효로 센다(환불 기록 crm_payment_refunds 기준).
+     한계 — 만료일·홀딩이 나중에 수정됐으면 수정된 값으로 센다.
      '오늘 할 일' 성격의 값(만료 임박·미출석·미수금)은 계속 오늘 기준이다. */
   const isPast = rangeEnd < today;
   const snapYmd = isPast ? rangeEnd : today;
@@ -238,13 +239,12 @@ export async function GET(request: Request) {
   let snapHoldingIds = holdingMemberIds;
   if (isPast) {
     const snapNext = shiftYmd(snapYmd, 1);
-    const [pastMemberships, pastPasses, laterConsumed, pastPauses] = await Promise.all([
-      paginateAll<{ member_id: number; start_date: string; purchased_at: string | null }>((f, t) =>
+    const [pastMemberships, pastPasses, laterConsumed, pastPauses, laterRefunds] = await Promise.all([
+      paginateAll<{ id: number; member_id: number; start_date: string; purchased_at: string | null; status: string }>((f, t) =>
         supabase
           .from("crm_memberships")
-          .select("member_id, start_date, purchased_at")
+          .select("id, member_id, start_date, purchased_at, status")
           .eq("center_id", ctx.centerId)
-          .neq("status", "refunded")
           .gte("expires_at", snapYmd)
           .order("id", { ascending: true })
           .range(f, t)
@@ -256,12 +256,12 @@ export async function GET(request: Request) {
         start_date: string;
         total_sessions: number | null;
         remaining_sessions: number | null;
+        status: string;
       }>((f, t) =>
         supabase
           .from("crm_passes")
-          .select("id, member_id, issued_at, start_date, total_sessions, remaining_sessions")
+          .select("id, member_id, issued_at, start_date, total_sessions, remaining_sessions, status")
           .eq("center_id", ctx.centerId)
-          .neq("status", "refunded")
           .gte("expires_at", snapYmd)
           .order("id", { ascending: true })
           .range(f, t)
@@ -288,18 +288,49 @@ export async function GET(request: Request) {
           .order("id", { ascending: true })
           .range(f, t)
       ),
+      // 기준일 '다음 날 이후'에 환불된 결제 — 그 상품은 기준일엔 아직 유효했다
+      paginateAll<{ payment_id: number | null }>((f, t) =>
+        supabase
+          .from("crm_payment_refunds")
+          .select("payment_id")
+          .eq("center_id", ctx.centerId)
+          .not("payment_id", "is", null)
+          .gte("refunded_at", `${snapNext}T00:00:00+09:00`)
+          .order("id", { ascending: true })
+          .range(f, t)
+      ),
     ]);
+    // 환불된 상품은 '기준일 뒤에 환불된 것'만 유효로 센다(환불 전까지는 유효했으므로).
+    // 환불 기록이 없는 옛 환불 건은 환불일을 알 수 없어 제외한다.
+    const refundedLaterMembershipIds = new Set<number>();
+    const refundedLaterPassIds = new Set<number>();
+    const laterRefundPayIds = Array.from(
+      new Set(laterRefunds.map((r) => r.payment_id).filter((v): v is number => !!v))
+    );
+    for (let i = 0; i < laterRefundPayIds.length; i += 300) {
+      const { data: pays } = await supabase
+        .from("crm_payments")
+        .select("membership_id, pass_id")
+        .eq("center_id", ctx.centerId)
+        .in("id", laterRefundPayIds.slice(i, i + 300));
+      for (const p of pays ?? []) {
+        if (p.membership_id) refundedLaterMembershipIds.add(p.membership_id as number);
+        if (p.pass_id) refundedLaterPassIds.add(p.pass_id as number);
+      }
+    }
     const consumedLater = new Map<number, number>();
     for (const r of laterConsumed) {
       if (r.pass_id) consumedLater.set(r.pass_id, (consumedLater.get(r.pass_id) ?? 0) + 1);
     }
     snapMembershipIds = new Set<number>();
     for (const m of pastMemberships) {
+      if (m.status === "refunded" && !refundedLaterMembershipIds.has(m.id)) continue;
       const began = m.purchased_at && m.purchased_at < m.start_date ? m.purchased_at : m.start_date;
       if (began <= snapYmd) snapMembershipIds.add(m.member_id);
     }
     snapPassIds = new Set<number>();
     for (const p of pastPasses) {
+      if (p.status === "refunded" && !refundedLaterPassIds.has(p.id)) continue;
       const began = p.issued_at < p.start_date ? p.issued_at : p.start_date;
       if (began > snapYmd) continue;
       const remainingThen = (p.remaining_sessions ?? 0) + (consumedLater.get(p.id) ?? 0);
