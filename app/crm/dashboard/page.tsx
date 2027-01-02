@@ -49,6 +49,8 @@ interface SummaryResp {
   period: "day" | "week" | "month" | "month_select" | "range";
   range: { from: string; to: string };
   members: {
+    /** 지난 기간을 볼 때만 — 전체·유효·만기·홀딩 회원 수가 이 날짜(YYYY-MM-DD) 기준 */
+    as_of?: string | null;
     total: GenderCount;
     active: GenderCount;
     expired: GenderCount;
@@ -407,7 +409,7 @@ export default function CrmDashboardPage() {
             <DashboardHeroMetric
               label="유효 회원"
               value={`${summary.members.active.count.toLocaleString()}명`}
-              hint={`전체 ${summary.members.total.count.toLocaleString()}명`}
+              hint={`${summary.members.as_of ? `${summary.members.as_of} 기준 · ` : ""}전체 ${summary.members.total.count.toLocaleString()}명`}
               tone="green"
             />
             <DashboardHeroMetric
@@ -527,7 +529,7 @@ export default function CrmDashboardPage() {
           {summary && canMemberStats && view === "overview" && (
             <SectionHeader
               title="회원 통계"
-              subtitle={`${summary.range.from === summary.range.to ? summary.range.to : `${summary.range.from} ~ ${summary.range.to}`} · 총 ${summary.members.total.count.toLocaleString()}명`}
+              subtitle={`${summary.range.from === summary.range.to ? summary.range.to : `${summary.range.from} ~ ${summary.range.to}`} · 총 ${summary.members.total.count.toLocaleString()}명${summary.members.as_of ? ` · 유효·홀딩·만기 회원은 ${summary.members.as_of} 기준` : ""}`}
             />
           )}
           {summary && view === "overview" && (

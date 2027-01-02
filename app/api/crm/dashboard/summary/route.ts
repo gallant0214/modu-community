@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * GET /api/crm/dashboard/summary?period=day|week|month
  * 대시보드 종합 통계 (KST).
  *
- * 회원 통계는 오늘 기준 스냅샷 (활성 상품 유무).
+ * 회원 통계는 오늘 기준 스냅샷 (활성 상품 유무). 지난 기간을 보면 그 기간 마지막 날 기준(members.as_of).
  * 신규가입/재등록/출석/매출/수업은 period 창(day: 오늘, week: 최근 7일, month: 이번달 1일~오늘).
  */
 type Gender = "M" | "F" | "N" | null;
@@ -222,6 +222,94 @@ export async function GET(request: Request) {
   );
   const holdingMemberIds = new Set<number>(activePauses.map((p) => p.member_id));
 
+  /* ── 과거 시점 스냅샷 (월선택·기간선택으로 지난 기간을 볼 때) ──────────────
+     전체·유효·만기·홀딩 회원 수를 '조회 기간 마지막 날' 기준으로 다시 센다.
+       회원권 : 환불 아님 · 구매/시작일 ≤ 기준일 ≤ 만료일
+       수강권 : 위와 같고, 기준일 시점 잔여 회차 > 0
+                (그때 잔여 = 지금 잔여 + 기준일 이후에 소진된 수업 수)
+       홀딩   : 기준일이 홀딩 기간 안
+     한계 — 그 뒤에 환불된 상품은 빠지고, 만료일·홀딩이 나중에 수정됐으면 수정된 값으로 센다.
+     '오늘 할 일' 성격의 값(만료 임박·미출석·미수금)은 계속 오늘 기준이다. */
+  const isPast = rangeEnd < today;
+  const snapYmd = isPast ? rangeEnd : today;
+  let snapActiveIds = activeMemberIds;
+  let snapPassIds = activePassMemberIds;
+  let snapMembershipIds = new Set<number>(validMemberships.map((m) => m.member_id));
+  let snapHoldingIds = holdingMemberIds;
+  if (isPast) {
+    const snapNext = shiftYmd(snapYmd, 1);
+    const [pastMemberships, pastPasses, laterConsumed, pastPauses] = await Promise.all([
+      paginateAll<{ member_id: number; start_date: string; purchased_at: string | null }>((f, t) =>
+        supabase
+          .from("crm_memberships")
+          .select("member_id, start_date, purchased_at")
+          .eq("center_id", ctx.centerId)
+          .neq("status", "refunded")
+          .gte("expires_at", snapYmd)
+          .order("id", { ascending: true })
+          .range(f, t)
+      ),
+      paginateAll<{
+        id: number;
+        member_id: number;
+        issued_at: string;
+        start_date: string;
+        total_sessions: number | null;
+        remaining_sessions: number | null;
+      }>((f, t) =>
+        supabase
+          .from("crm_passes")
+          .select("id, member_id, issued_at, start_date, total_sessions, remaining_sessions")
+          .eq("center_id", ctx.centerId)
+          .neq("status", "refunded")
+          .gte("expires_at", snapYmd)
+          .order("id", { ascending: true })
+          .range(f, t)
+      ),
+      paginateAll<{ pass_id: number | null }>((f, t) =>
+        supabase
+          .from("crm_reservations")
+          .select("pass_id")
+          .eq("center_id", ctx.centerId)
+          .eq("consumed", true)
+          .not("pass_id", "is", null)
+          .gte("starts_at", `${snapNext}T00:00:00+09:00`)
+          .order("id", { ascending: true })
+          .range(f, t)
+      ),
+      paginateAll<{ member_id: number }>((f, t) =>
+        supabase
+          .from("crm_pauses")
+          .select("member_id")
+          .eq("center_id", ctx.centerId)
+          .eq("status", "active")
+          .lte("start_date", snapYmd)
+          .gte("end_date", snapYmd)
+          .order("id", { ascending: true })
+          .range(f, t)
+      ),
+    ]);
+    const consumedLater = new Map<number, number>();
+    for (const r of laterConsumed) {
+      if (r.pass_id) consumedLater.set(r.pass_id, (consumedLater.get(r.pass_id) ?? 0) + 1);
+    }
+    snapMembershipIds = new Set<number>();
+    for (const m of pastMemberships) {
+      const began = m.purchased_at && m.purchased_at < m.start_date ? m.purchased_at : m.start_date;
+      if (began <= snapYmd) snapMembershipIds.add(m.member_id);
+    }
+    snapPassIds = new Set<number>();
+    for (const p of pastPasses) {
+      const began = p.issued_at < p.start_date ? p.issued_at : p.start_date;
+      if (began > snapYmd) continue;
+      const remainingThen = (p.remaining_sessions ?? 0) + (consumedLater.get(p.id) ?? 0);
+      if ((p.total_sessions ?? 0) > 0 && remainingThen <= 0) continue;
+      snapPassIds.add(p.member_id);
+    }
+    snapActiveIds = new Set<number>([...snapPassIds, ...snapMembershipIds]);
+    snapHoldingIds = new Set<number>(pastPauses.map((p) => p.member_id));
+  }
+
   // 회원 통계 집계
   const totalMembers = emptyGC();
   const holdingMembers = emptyGC();
@@ -242,31 +330,41 @@ export async function GET(request: Request) {
   let expiring30d = 0;
 
   for (const m of members) {
-    addGender(totalMembers, m.gender);
-    if (holdingMemberIds.has(m.id)) addGender(holdingMembers, m.gender);
-    // 활성: 정식 데이터 우선 → 없으면 POS 스냅샷 final_expire_at
+    // 활성(오늘): 정식 데이터 우선 → 없으면 POS 스냅샷 final_expire_at
     const isActive =
       activeMemberIds.has(m.id) ||
       (m.final_expire_at !== null && m.final_expire_at >= today);
+
+    // ── 회원 수 카드 = 스냅샷 기준일(지난 기간이면 그 마지막 날, 아니면 오늘) ──
+    // 지난 기간이면 그날까지 등록된 회원만 센다.
+    const joinedYmd = (m.first_registered_at ?? m.registered_at ?? m.created_at ?? "").slice(0, 10);
+    if (!isPast || joinedYmd <= snapYmd) {
+      addGender(totalMembers, m.gender);
+      if (snapHoldingIds.has(m.id)) addGender(holdingMembers, m.gender);
+      const snapActive = isPast ? snapActiveIds.has(m.id) : isActive;
+      if (snapActive) {
+        addGender(activeMembers, m.gender);
+        if (m.registration_type === "재등록") activeRenewal += 1;
+        else if (m.registration_type === "신규") activeNew += 1;
+        else activeUnknown += 1;
+
+        if (snapPassIds.has(m.id)) activeLesson += 1;
+        else activeMembershipOnly += 1;
+      } else addGender(expiredMembers, m.gender);
+    }
+
+    // ── 오늘 할 일(미출석·만료 임박)은 항상 오늘 기준 ──
     if (isActive) {
-      addGender(activeMembers, m.gender);
       const lastAttended = (m.last_attended_at ?? "").slice(0, 10);
       if (!lastAttended || lastAttended <= inactiveCutoff) {
         addGender(inactive15dMembers, m.gender);
       }
-      if (m.registration_type === "재등록") activeRenewal += 1;
-      else if (m.registration_type === "신규") activeNew += 1;
-      else activeUnknown += 1;
-
-      if (activePassMemberIds.has(m.id)) activeLesson += 1;
-      else activeMembershipOnly += 1;
-
       const activeExpiry = activeExpiryByMember.get(m.id) ?? m.final_expire_at;
       if (activeExpiry) {
         if (activeExpiry <= shiftYmd(today, 7)) expiring7d += 1;
         if (activeExpiry <= shiftYmd(today, 30)) expiring30d += 1;
       }
-    } else addGender(expiredMembers, m.gender);
+    }
 
     // 신규/재등록 기준 = 최초 등록일. registered_at 은 '최근 등록일' 로 자동 갱신되므로
     // 집계에 쓰면 재구매 회원이 매달 신규로 잡힌다 → first_registered_at 우선.
@@ -447,6 +545,8 @@ export async function GET(request: Request) {
     period,
     range: { from, to: rangeEnd },
     members: {
+      // 지난 기간을 볼 때만 값이 있다 — 회원 수 카드가 이 날짜 기준이라는 뜻
+      as_of: isPast ? snapYmd : null,
       total: totalMembers,
       active: activeMembers,
       expired: expiredMembers,
@@ -480,8 +580,8 @@ export async function GET(request: Request) {
       lesson: activeLesson,
       membership: activeMembershipOnly,
       // 회원권/수강권 유효회원 각각(중복 허용 — 둘 다 보유하면 양쪽 카운트)
-      pass_valid: activePassMemberIds.size,
-      membership_valid: new Set(validMemberships.map((m) => m.member_id)).size,
+      pass_valid: snapPassIds.size,
+      membership_valid: snapMembershipIds.size,
     },
     action: {
       expiring7d,
